@@ -8,6 +8,7 @@ from app.api.health import router as health_router
 from app.db.session import engine
 from app.db.base import Base
 
+logger = get_logger(__name__)
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
 
 
@@ -16,8 +17,9 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(Base.metadata.create_all)
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
 
-    app.state.logger.info("Database tables created and pgvector enabled")
+    logger.info("Database tables created and pgvector enabled")
     yield
+    await engine.dispose()
 
 def create_app() -> FastAPI:
     setup_logging()
@@ -28,8 +30,8 @@ def create_app() -> FastAPI:
     async def add_req_id(req: Request, call_next):
         req_id = req.headers.get(("X-Request-ID", str(uuid.uuid4())))
         request_id_ctx.set(req_id)
-        logger = get_logger(__name__)
-        req.state.logger = logger
+        req_logger = logger.bind(request_id=req_id)
+        req.state.logger = req_logger
         response = call_next(req)
         response.headers["X-Request-ID"] = req_id
         return response
