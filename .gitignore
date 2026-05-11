@@ -171,6 +171,8 @@ env.bak/
 venv.bak/
 error.md
 uploads/
+sample1.pdf
+pdf_generator/
 
 # Spyder project settings
 .spyderproject

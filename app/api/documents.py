@@ -5,10 +5,13 @@ from app.db.models import Document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
+PDF_MAGIC = b"%PDF"
 
 @router.post("/upload", status_code=202)
 async def upload(file: UploadFile = File(...)):
     content = await file.read()
+    if not content[:4].startswith(PDF_MAGIC):
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid PDF")
     result = await upload_document(file.filename, content)
     return result
 
