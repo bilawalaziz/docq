@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from sqlalchemy import text
 from app.core.logging import setup_logging, get_logger
 from app.api.health import router as health_router
+from app.api.documents import router as document_router
 from app.db.session import engine
 from app.db.base import Base
 
@@ -12,6 +13,7 @@ logger = get_logger(__name__)
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
 
 
+@asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -37,6 +39,7 @@ def create_app() -> FastAPI:
         return response
     
     app.include_router(health_router)
+    app.include_router(document_router)
 
     return app
 
