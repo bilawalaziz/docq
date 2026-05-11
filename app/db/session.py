@@ -8,7 +8,4 @@ engine = create_async_engine(
     max_overflow=20,
 )
 
-AsyncSessionLocal = async_sessionmaker(
-        bind=engine,
-        expire_on_commit=False
-)
+AsyncSessionLocal = async_sessionmaker(bind=engine, expire_on_commit=False)

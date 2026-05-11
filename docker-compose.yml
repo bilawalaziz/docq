@@ -28,5 +28,19 @@ services:
       - redis
     volumes:
       - .:/app
+
+  worker:
+    build: .
+    command: celery -A app.celery_app worker --loglevel=info
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://docq:docqpass@db:5432/docq
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - .:/app
 volumes:
   pgdata:

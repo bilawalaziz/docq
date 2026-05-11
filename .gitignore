@@ -170,6 +170,7 @@ ENV/
 env.bak/
 venv.bak/
 error.md
+uploads/
 
 # Spyder project settings
 .spyderproject

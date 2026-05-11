@@ -6,41 +6,46 @@ from app.db.session import AsyncSessionLocal
 
 import fitz
 
+
 @celery_app.task(bind=True, max_retries=3)
 def process_document_task(self, doc_id: str):
 
     async def _run():
         async with AsyncSessionLocal() as session:
-            result = await session.execute(select(Document).where(Document.id==doc_id))
+            result = await session.execute(
+                select(Document).where(Document.id == doc_id)
+            )
 
             doc = result.scalar_one_or_none()
             if not doc:
                 return
-            
-            doc.status="processing"
+
+            doc.status = "processing"
             await session.commit()
 
             try:
-                filepath = Path(doc.filepath)
+                filepath = Path(doc.file_path)
                 if not filepath.exists():
                     raise FileNotFoundError(f"file {doc_id} does not exist!!")
-                
+
                 text = ""
                 with fitz.open(str(filepath)) as pdf:
                     for page_num, page in enumerate(pdf, start=1):
                         text += page.get_text()
 
                 chunk_size = 1000
-                chunks = [text[i:i+chunk_size] for i in range(0, len(text), chunk_size)]
+                chunks = [
+                    text[i : i + chunk_size] for i in range(0, len(text), chunk_size)
+                ]
 
                 for idx, chunk_text in enumerate(chunks):
                     chunk = DocumentChunk(
                         document_id=doc.id,
                         chunk_index=idx,
                         text=chunk_text,
-                        page_number=None,  #todo: set it
-                        embedding=None, #todo : add llm to set it
-                        extra_metadata={"source": doc.filename}, 
+                        page_number=None,  # todo: set it
+                        embedding=None,  # todo : add llm to set it
+                        extra_metadata={"source": doc.filename},
                     )
                     session.add(chunk)
 
@@ -54,4 +59,5 @@ def process_document_task(self, doc_id: str):
                 raise self.retry(exc=e)
 
     import asyncio
+
     asyncio.run(_run())

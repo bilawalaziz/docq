@@ -3,6 +3,7 @@ from httpx import AsyncClient, ASGITransport
 
 from app.main import create_app
 
+
 @pytest.mark.anyio
 async def test_health():
     app = create_app()

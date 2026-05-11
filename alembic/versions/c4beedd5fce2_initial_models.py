@@ -1,10 +1,11 @@
 """initial models
 
 Revision ID: c4beedd5fce2
-Revises: 
+Revises:
 Create Date: 2026-05-11 13:23:15.812026
 
 """
+
 from typing import Sequence, Union
 
 from alembic import op
@@ -12,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'c4beedd5fce2'
+revision: str = "c4beedd5fce2"
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

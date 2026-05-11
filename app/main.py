@@ -1,8 +1,8 @@
+from sqlalchemy import text
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from fastapi import FastAPI, Request
-from sqlalchemy import text
 from app.core.logging import setup_logging, get_logger
 from app.api.health import router as health_router
 from app.api.documents import router as document_router
@@ -16,17 +16,17 @@ request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        await conn.run_sync(Base.metadata.create_all)
 
     logger.info("Database tables created and pgvector enabled")
     yield
     await engine.dispose()
 
+
 def create_app() -> FastAPI:
     setup_logging()
     app = FastAPI(lifespan=lifespan, title="DocQ", version="0.0.1")
-
 
     @app.middleware
     async def add_req_id(req: Request, call_next):
@@ -37,10 +37,11 @@ def create_app() -> FastAPI:
         response = call_next(req)
         response.headers["X-Request-ID"] = req_id
         return response
-    
+
     app.include_router(health_router)
     app.include_router(document_router)
 
     return app
+
 
 app = create_app()
