@@ -1,0 +1,15 @@
+alembic
+asyncpg
+celery
+fastapi
+uvicorn[standard]
+pgvector
+pydantic
+pydantic-settings
+redis
+sqlalchemy[asyncio]
+structlog
+httpx
+pytest
+pytest-asyncio
+python-dotenv
