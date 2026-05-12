@@ -1,6 +1,7 @@
 import asyncio
 from typing import List
-from sqlalchemy import text as sql_text
+from sqlalchemy import select, text as sql_text
+from app.db.models import Document
 from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
 from app.core.logging import get_logger
@@ -47,12 +48,26 @@ class VectorRetriever:
             result = await session.execute(sql, params)
             rows = result.fetchall()
 
+            if rows and len(rows) > 0:
+                doc_ids = {row.document_id for row in rows}
+                doc_map = {}
+                doc_result = await session.execute(
+                    select(Document.id, Document.filename).where(
+                        Document.id.in_(doc_ids)
+                    )
+                )
+                for doc_id, filename in doc_result:
+                    doc_map[str(doc_id)] = filename
+            else:
+                doc_map = {}
+
         chunks = [
             ChunkResult(
                 chunk_id=str(row.id),
                 text=row.text,
                 score=row.score,
                 document_id=str(row.document_id),
+                document_name=doc_map.get(str(row.document_id), "Unknown"),
             )
             for row in rows
         ]

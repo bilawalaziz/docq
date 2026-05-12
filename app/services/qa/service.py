@@ -2,6 +2,7 @@ import os
 import time
 import ollama
 from app.services.retrieval import HybridRetriever, VectorRetriever
+from app.services.text_utils import clean_text
 from app.config import settings
 from app.core.logging import get_logger
 
@@ -63,7 +64,8 @@ Answer (with citations):"""
         {
             "chunk_id": r.chunk_id,
             "score": r.score,
-            "text_preview": r.text[:300],  # increased to match schema
+            "document_name": r.document_name,
+            "text_preview": clean_text(r.text)[:300],
         }
         for r in results
     ]

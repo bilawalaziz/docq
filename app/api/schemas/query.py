@@ -22,6 +22,7 @@ class QueryRequest(BaseModel):
 class SourceChunk(BaseModel):
     chunk_id: UUID
     score: float = Field(..., ge=0.0, le=1.0)
+    document_name: str = Field(..., max_length=300)
     text_preview: str = Field(..., max_length=300)
 
 

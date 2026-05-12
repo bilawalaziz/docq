@@ -7,6 +7,7 @@ class ChunkResult(BaseModel):
     text: str
     score: float
     document_id: str
+    document_name: str = ""
 
 
 class RetrieverProtocol(Protocol):

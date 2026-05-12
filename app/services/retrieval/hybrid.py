@@ -1,7 +1,9 @@
 import asyncio
 from typing import List
-from sqlalchemy import text as sql_text
+from sqlalchemy import select, text as sql_text
 from rank_bm25 import BM25Okapi
+
+from app.db.models import Document
 from .base import RetrieverProtocol, ChunkResult
 from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
@@ -100,7 +102,18 @@ class HybridRetriever:
         # sort and pick top_k
         sorted_ids = sorted(combined, key=combined.get, reverse=True)[:top_k]
 
-        # fetch full chunk data for those IDs
+        if sorted_ids:
+            doc_map = {}
+            doc_result = await session.execute(
+                select(Document.id, Document.filename).where(
+                    Document.id.in_(sorted_ids)
+                )
+            )
+            for doc_id, filename in doc_result:
+                doc_map[str(doc_id)] = filename if filename else "Unknown"
+        else:
+            doc_map = {}
+
         final_chunks = []
         for chunk_id in sorted_ids:
             # find in vector_rows or bm25_rows
@@ -124,6 +137,7 @@ class HybridRetriever:
                         text=text,
                         score=combined[chunk_id],
                         document_id=str(doc_id),
+                        document_name=str(doc_map.get(doc_id, "Unknown")),
                     )
                 )
 
