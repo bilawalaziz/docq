@@ -2,7 +2,7 @@ from pathlib import Path
 from sqlalchemy import select
 from app.celery_app import celery_app
 from app.db.models import Document, DocumentChunk
-from app.db.sync_session import SyncSessionLocal   # ← sync session
+from app.db.sync_session import SyncSessionLocal
 from app.services.embeddings import embed_texts
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -14,8 +14,8 @@ logger = get_logger(__name__)
 @celery_app.task(bind=True, max_retries=3)
 def process_document_task(self, doc_id: str):
     """
-    Parse PDF, chunk, embed, store.
-    Runs in a Celery worker – synchronous database access.
+    Parse PDF, chunk, embed, store
+    runs in a Celery worker with synchronous database access
     """
     session = SyncSessionLocal()
     try:
@@ -34,7 +34,7 @@ def process_document_task(self, doc_id: str):
         if not filepath.exists():
             raise FileNotFoundError(f"File not found: {filepath}")
 
-        # --- Load PDF ---
+        # Load PDF 
         loader = PyPDFLoader(str(filepath))
         pages = loader.load()
         full_text = "\n".join(p.page_content for p in pages)
@@ -42,7 +42,7 @@ def process_document_task(self, doc_id: str):
         if not full_text.strip():
             raise ValueError("No text extracted from document")
 
-        # --- Chunk ---
+        # Chunk pdf text
         text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=1000,
             chunk_overlap=100,
@@ -50,10 +50,10 @@ def process_document_task(self, doc_id: str):
         )
         chunks = text_splitter.split_text(full_text)
 
-        # --- Embeddings ---
+        #generate embeddings
         embeddings = embed_texts(chunks)
 
-        # --- Store chunks ---
+        #save chunks with embeddings
         for idx, (text, embedding) in enumerate(zip(chunks, embeddings)):
             chunk = DocumentChunk(
                 document_id=doc.id,

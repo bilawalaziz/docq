@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from app.core.logging import setup_logging, get_logger
 from app.api.health import router as health_router
 from app.api.documents import router as document_router
+from app.api.query import router as query_router
 from app.db.session import engine
 from app.db.base import Base
 
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(document_router)
+    app.include_router(query_router)
 
     return app
 

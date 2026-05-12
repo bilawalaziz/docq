@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     app_name: str = "DocQ"
     debug: bool = False
+    ollama_host: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2:1b"
 
 
 settings = Settings()
