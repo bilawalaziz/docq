@@ -30,7 +30,9 @@ class DocumentChunk(BaseModel):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    embedding = mapped_column(Vector(384))  # OpenAI text-embedding-3-small (1536) local(384)
+    embedding = mapped_column(
+        Vector(384)
+    )  # OpenAI text-embedding-3-small (1536) local(384)
     extra_metadata: Mapped[dict] = mapped_column(JSONB, default={})
 
     document = relationship("Document", back_populates="chunks")

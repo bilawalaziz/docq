@@ -8,20 +8,21 @@ from app.services.retrieval import ChunkResult
 
 logger = get_logger(__name__)
 
+
 class VectorRetriever:
     """Retrieves chunks only using pgvector cosine similarity"""
 
     async def retrieve(
-            self,
-            query: str,
-            top_k: int = 5,
-            filter_doc_ids: list[str] = None,
+        self,
+        query: str,
+        top_k: int = 5,
+        filter_doc_ids: list[str] = None,
     ) -> List[ChunkResult]:
-        
-        #embed query
+
+        # embed query
         query_embedding = await asyncio.to_thread(embed_texts, [query])
         query_embedding = query_embedding[0]
-        embedding_str = "["+",".join(map(str,query_embedding))+"]"
+        embedding_str = "[" + ",".join(map(str, query_embedding)) + "]"
 
         async with AsyncSessionLocal() as session:
             where_clause = ""
@@ -33,7 +34,6 @@ class VectorRetriever:
             if filter_doc_ids:
                 where_clause = "WHERE doc_id = ANY(:filter_doc_ids)"
                 params["filter_doc_ids"] = filter_doc_ids
-
 
             sql = sql_text(f"""
                 SELECT id, text, document_id, 
@@ -57,7 +57,7 @@ class VectorRetriever:
             for row in rows
         ]
 
-        logger.info(f"vector retrieval is completed.\n query={query} \n num_results={len(chunks)}")
+        logger.info(
+            f"vector retrieval is completed.\n query={query} \n num_results={len(chunks)}"
+        )
         return chunks
-
-        

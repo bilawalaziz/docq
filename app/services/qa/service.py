@@ -12,24 +12,27 @@ if os.getenv("RETRIEVER", "hybrid").lower() == "vector":
 else:
     retriever = HybridRetriever()
 
-async def answer_question(query: str, top_k: int = 5, document_ids: list[str] = None) -> dict:
+
+async def answer_question(
+    query: str, top_k: int = 5, document_ids: list[str] = None
+) -> dict:
     start = time.time()
-    
+
     # Retrieve
     results = await retriever.retrieve(query, top_k=top_k, filter_doc_ids=document_ids)
-    logger.info(f"DEBUG results type: {type(results)}, len: {len(results) if results else 0}, bool: {bool(results)}")
+    logger.info(
+        f"DEBUG results type: {type(results)}, len: {len(results) if results else 0}, bool: {bool(results)}"
+    )
     if not results:
         elapsed = (time.time() - start) * 1000
         return {
             "answer": "No relevant documents found.",
             "sources": [],
-            "processing_time_ms": elapsed
+            "processing_time_ms": elapsed,
         }
 
     # Build context
-    context = "\n\n".join(
-        f"[Source: chunk {r.chunk_id}]\n{r.text}" for r in results
-    )
+    context = "\n\n".join(f"[Source: chunk {r.chunk_id}]\n{r.text}" for r in results)
     prompt = f"""You are a helpful assistant answering questions based on provided document excerpts.
 If the answer cannot be found in the excerpts, say so.
 Always cite the source chunk IDs when using information.
@@ -47,9 +50,9 @@ Answer (with citations):"""
         response = client.chat(
             model=settings.ollama_model,
             messages=[{"role": "user", "content": prompt}],
-            options={"temperature": 0.0}
+            options={"temperature": 0.0},
         )
-        answer = response['message']['content']
+        answer = response["message"]["content"]
     except Exception as e:
         logger.exception("ollama call failed")
         answer = "Sorry, the answer generation service is temporarily unavailable."
@@ -60,13 +63,9 @@ Answer (with citations):"""
         {
             "chunk_id": r.chunk_id,
             "score": r.score,
-            "text_preview": r.text[:300]   # increased to match schema
+            "text_preview": r.text[:300],  # increased to match schema
         }
         for r in results
     ]
 
-    return {
-        "answer": answer.strip(),
-        "sources": sources,
-        "processing_time_ms": elapsed
-    }
+    return {"answer": answer.strip(), "sources": sources, "processing_time_ms": elapsed}

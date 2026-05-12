@@ -7,6 +7,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 PDF_MAGIC = b"%PDF"
 
+
 @router.post("/upload", status_code=202)
 async def upload(file: UploadFile = File(...)):
     content = await file.read()

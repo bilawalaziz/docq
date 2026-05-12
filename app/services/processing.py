@@ -34,7 +34,7 @@ def process_document_task(self, doc_id: str):
         if not filepath.exists():
             raise FileNotFoundError(f"File not found: {filepath}")
 
-        # Load PDF 
+        # Load PDF
         loader = PyPDFLoader(str(filepath))
         pages = loader.load()
         full_text = "\n".join(p.page_content for p in pages)
@@ -50,10 +50,10 @@ def process_document_task(self, doc_id: str):
         )
         chunks = text_splitter.split_text(full_text)
 
-        #generate embeddings
+        # generate embeddings
         embeddings = embed_texts(chunks)
 
-        #save chunks with embeddings
+        # save chunks with embeddings
         for idx, (text, embedding) in enumerate(zip(chunks, embeddings)):
             chunk = DocumentChunk(
                 document_id=doc.id,
@@ -67,8 +67,9 @@ def process_document_task(self, doc_id: str):
 
         doc.status = "ready"
         session.commit()
-        logger.info("document processed successfully",
-                    document_id=doc_id, chunks=len(chunks))
+        logger.info(
+            "document processed successfully", document_id=doc_id, chunks=len(chunks)
+        )
 
     except Exception as e:
         session.rollback()
