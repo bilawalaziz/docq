@@ -173,6 +173,16 @@ error.md
 uploads/
 sample1.pdf
 pdf_generator/
+hf_cache/
+data/
+scripts/
+AI*
+error.md
+sample*.pdf
+.env.local
+frontend/
+requirements-heavy.txt
+requirements-light.txt
 
 # Spyder project settings
 .spyderproject

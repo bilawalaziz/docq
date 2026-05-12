@@ -11,8 +11,11 @@ dependencies = [
     "fastapi>=0.136.1",
     "langchain>=1.2.18",
     "langchain-community>=0.4.1",
+    "langchain-huggingface>=1.2.2",
+    "langchain-ollama>=1.1.0",
     "langchain-openai>=1.2.1",
     "langchain-text-splitters>=1.1.2",
+    "ollama>=0.6.2",
     "pgvector>=0.4.2",
     "psycopg2-binary>=2.9.12",
     "pydantic>=2.13.4",
@@ -20,11 +23,15 @@ dependencies = [
     "pymupdf>=1.27.2.3",
     "pypdf>=6.11.0",
     "python-multipart>=0.0.28",
+    "ragas>=0.4.3",
+    "rank-bm25>=0.2.2",
     "redis>=7.4.0",
     "ruff>=0.15.12",
     "sentence-transformers>=5.4.1",
     "sqlalchemy[asyncio]>=2.0.49",
+    "streamlit>=1.57.0",
     "structlog>=25.5.0",
+    "uvicorn>=0.46.0",
 ]
 
 [dependency-groups]

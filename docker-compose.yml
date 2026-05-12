@@ -1,3 +1,5 @@
+networks:
+  app_net:
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -9,10 +11,14 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      - app_net
   redis:
     image: redis:7-alpine
     ports:
       - "6379:6379"
+    networks:
+      - app_net
   api:
     build: .
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -23,11 +29,18 @@ services:
     environment:
       - DB_URL=postgresql+asyncpg://docq:docqpass@db:5432/docq
       - REDIS_URL=redis://redis:6379/0
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=llama3.2:1b
+      - RETREIVER=vector
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - db
       - redis
     volumes:
       - .:/app
+    networks:
+      - app_net
 
   worker:
     build: .
@@ -37,10 +50,29 @@ services:
     environment:
       - DATABASE_URL=postgresql+asyncpg://docq:docqpass@db:5432/docq
       - REDIS_URL=redis://redis:6379/0
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=llama3.2:1b
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - db
       - redis
     volumes:
       - .:/app
+    networks:
+      - app_net
+  
+  ollama:
+      image: ollama/ollama:latest
+      container_name: ollama
+      volumes:
+        - ~/.ollama:/root/.ollama
+      ports:
+        - "11435:11434"
+      restart: unless-stopped
+      command: serve
+      networks:
+        - app_net
+
 volumes:
   pgdata:
