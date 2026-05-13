@@ -1,24 +1,31 @@
 networks:
   app_net:
+
 services:
+  # ------------------------------------------------------------
+  # DocQ Core Services
+  # ------------------------------------------------------------
   db:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_USER: docq
-      POSTGRES_PASSWORD: docqpass
-      POSTGRES_DB: docq
+      POSTGRES_USER: ${DB_USER:-docq}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-docqpass}
+      POSTGRES_DB: ${DB_NAME:-docq}
     ports:
-      - "5432:5432"
+      - "${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
       - app_net
+
   redis:
     image: redis:7-alpine
+    command: redis-server --requirepass ${REDIS_AUTH:-mystrongpassword}
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
     networks:
       - app_net
+
   api:
     build: .
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -26,17 +33,11 @@ services:
       - "8000:8000"
     env_file:
       - .env
-    environment:
-      - DB_URL=postgresql+asyncpg://docq:docqpass@db:5432/docq
-      - REDIS_URL=redis://redis:6379/0
-      - OLLAMA_HOST=http://ollama:11434
-      - OLLAMA_MODEL=llama3.2:1b
-      - RETREIVER=vector
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
     volumes:
       - .:/app
     networks:
@@ -44,16 +45,14 @@ services:
 
   worker:
     build: .
-    command: celery -A app.celery_app worker --loglevel=info
+    command: >
+      celery -A app.celery_app worker
+      --pool=solo
+      --loglevel=info
+      --concurrency=1
+      --max-tasks-per-child=5
     env_file:
       - .env
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://docq:docqpass@db:5432/docq
-      - REDIS_URL=redis://redis:6379/0
-      - OLLAMA_HOST=http://ollama:11434
-      - OLLAMA_MODEL=llama3.2:1b
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       - db
       - redis
@@ -61,18 +60,109 @@ services:
       - .:/app
     networks:
       - app_net
-  
+
   ollama:
-      image: ollama/ollama:latest
-      container_name: ollama
-      volumes:
-        - ~/.ollama:/root/.ollama
-      ports:
-        - "11435:11434"
-      restart: unless-stopped
-      command: serve
-      networks:
-        - app_net
+    image: ollama/ollama:latest
+    container_name: ollama
+    volumes:
+      - ~/.ollama:/root/.ollama
+    ports:
+      - "${OLLAMA_PORT:-11435}:11434"
+    restart: unless-stopped
+    command: serve
+    networks:
+      - app_net
+
+  # ------------------------------------------------------------
+  # Langfuse Observability Platform
+  # ------------------------------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-langfuse}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-langfuse}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-langfuse}
+    ports:
+      - "${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - app_net
+
+  minio:
+    image: minio/minio:latest
+    entrypoint:
+    - sh
+    - -c
+    - |
+      mkdir -p /data/${LANGFUSE_S3_EVENT_UPLOAD_BUCKET:-langfuse} && \
+      exec minio server /data --console-address ':9001'
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - app_net
+
+  langfuse-web:
+    image: langfuse/langfuse:latest
+    depends_on:
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
+      clickhouse:
+        condition: service_started
+      minio:
+        condition: service_started
+    ports:
+      - "${LANGFUSE_PORT:-3000}:3000"
+    env_file:
+      - .env
+    networks:
+      - app_net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  langfuse-worker:
+    image: ghcr.io/langfuse/langfuse-worker:latest
+    depends_on:
+      - db
+      - redis
+      - clickhouse
+      - minio
+      - langfuse-web
+    env_file:
+      - .env
+    networks:
+      - app_net
+    restart: unless-stopped
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    command: streamlit run frontend/app.py --server.port=8501 --server.address=0.0.0.0
+    ports:
+      - "${STREAMLIT_PORT:-8501}:8501"
+    env_file:
+      - .env
+    depends_on:
+      - api
+    volumes:
+      - .:/app
+    networks:
+      - app_net
 
 volumes:
   pgdata:
+  clickhouse_data:
+  minio_data:
