@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = "http://langfuse-web:3000"
+    reranker_model: str | None = None
+    reranker_candidate_multiplier: int = 2
 
 
 settings = Settings()
