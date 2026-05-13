@@ -8,13 +8,20 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    db_url: str = "postgresql+asyncpg://docq:docqpass@db:5432/docq"
-    redis_url: str = "redis://redis:6379/0"
     log_level: str = "INFO"
     app_name: str = "DocQ"
     debug: bool = False
+    ## external services
+    db_url: str = "postgresql+asyncpg://docq:docqpass@db:5432/docq"
+    myredis_url: str = "redis://:mystrongpassword@redis:6379/0"
+    ## llm
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:1b"
+    ## telemetry
+    langfuse_enabled: bool = True
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "http://langfuse-web:3000"
 
 
 settings = Settings()

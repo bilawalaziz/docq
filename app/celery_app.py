@@ -2,7 +2,7 @@ from celery import Celery
 
 from app.config import settings
 
-celery_app = Celery("docq", broker=settings.redis_url, backend=settings.redis_url)
+celery_app = Celery("docq", broker=settings.myredis_url, backend=settings.myredis_url)
 
 celery_app.conf.update(
     task_serializer="json",

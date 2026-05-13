@@ -6,6 +6,7 @@ from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
 from app.core.logging import get_logger
 from app.services.retrieval import ChunkResult
+from langfuse import observe
 
 logger = get_logger(__name__)
 
@@ -13,6 +14,7 @@ logger = get_logger(__name__)
 class VectorRetriever:
     """Retrieves chunks only using pgvector cosine similarity"""
 
+    @observe
     async def retrieve(
         self,
         query: str,

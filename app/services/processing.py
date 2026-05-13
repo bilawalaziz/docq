@@ -7,11 +7,13 @@ from app.services.embeddings import embed_texts
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.logging import get_logger
+from langfuse import observe
 
 logger = get_logger(__name__)
 
 
 @celery_app.task(bind=True, max_retries=3)
+@observe(name="celery-call", as_type="tool")
 def process_document_task(self, doc_id: str):
     """
     Parse PDF, chunk, embed, store

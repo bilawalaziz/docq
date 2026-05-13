@@ -9,6 +9,7 @@ from app.api.documents import router as document_router
 from app.api.query import router as query_router
 from app.db.session import engine
 from app.db.base import Base
+from langfuse import get_client
 
 logger = get_logger(__name__)
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
@@ -31,12 +32,14 @@ def create_app() -> FastAPI:
 
     @app.middleware
     async def add_req_id(req: Request, call_next):
-        req_id = req.headers.get(("X-Request-ID", str(uuid.uuid4())))
+        session_id = req.headers.get("X-Session-Id", str(uuid.uuid4()))
+        req_id = req.headers.get("X-Request-ID", str(uuid.uuid4()))
         request_id_ctx.set(req_id)
         req_logger = logger.bind(request_id=req_id)
         req.state.logger = req_logger
         response = call_next(req)
         response.headers["X-Request-ID"] = req_id
+        response.headers["X-Session-ID"] = session_id
         return response
 
     app.include_router(health_router)
@@ -47,3 +50,8 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+logger.info("verifying Langfuse connection...")
+get_client().create_event(name="startup", metadata={"app": "docq"})
+get_client().flush()
