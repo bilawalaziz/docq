@@ -1,15 +1,15 @@
 import time
-from typing import Any, Dict, List
+
+from typing import Any, Dict, List, Optional
+from langfuse import get_client, observe
+from langchain_core.prompts import PromptTemplate
 
 from app.services.retrieval.base import ChunkResult
 from app.services.text_utils import clean_text
-from app.config import settings
 from app.core.logging import get_logger
-from langfuse import observe, Langfuse
 
 from app.services.llm.base import LLMProvider
 from app.services.qa.prompt_manager import PromptManager, PromptNotFound
-from langchain_core.prompts import PromptTemplate
 
 logger = get_logger(__name__)
 
@@ -30,7 +30,6 @@ class QAService:
         document_ids: list[str] = None,
         trace_id: str = None,
     ) -> dict:
-
         start = time.time()
         # Retrieve
         results = await self.retriever.retrieve(
@@ -49,9 +48,9 @@ class QAService:
 
         # Build context
         context = self._build_context(results)
-        prompt_text = self._build_prompt(query, context)
+        prompt_text, langfuse_prompt = self._build_prompt(query, context)
 
-        answer = await self._call_llm(prompt_text, query, context)
+        answer = await self._call_llm(prompt_text, query, context, langfuse_prompt)
         answer = (
             answer.strip()
             if answer
@@ -73,24 +72,37 @@ class QAService:
         parts = [f"[Source: chunk {c.chunk_id}]\n{c.text}" for c in chunks]
         return "\n\n".join(parts)
 
-    def _build_prompt(self, query: str, context: str) -> str:
+    def _build_prompt(self, query: str, context: str) -> tuple[str, Optional[object]]:
         """get prompt template and formulate user prompt"""
         try:
-            template: PromptTemplate = self.prompt_manager.get_prompt(
-                settings.prompt_label
-            )
+            template: PromptTemplate = self.prompt_manager.get_prompt("qa-default")
         except PromptNotFound:
             logger.warning("prompt not found")
             template = self.prompt_manager.get_prompt("qa-default")
-        return template.format(context=context, query=query)
+        langfuse_prompt = template.metadata.get("lf_prompt", None)
+        return template.format(context=context, query=query), langfuse_prompt
 
-    async def _call_llm(self, prompt: str, query: str, context: str) -> str:
-        with Langfuse().start_as_current_observation(
-            as_type="generation",
-            name="llm-answer",
-            model=self.llm_provider.model_name,
-            input={"query": query, "context": context, "prompt": prompt[:500]},
-        ) as gen_span:
+    async def _call_llm(
+        self,
+        prompt: str,
+        query: str,
+        context: str,
+        langfuse_prompt: Optional[object] = None,
+    ) -> str:
+        langfuse = get_client()
+        gen_span_kwargs = {
+            "as_type": "generation",
+            "name": "llm-answer",
+            "model": self.llm_provider.model_name,
+            "input": {"query": query, "context": context, "prompt": prompt},
+        }
+
+        if langfuse_prompt is not None:
+            gen_span_kwargs["prompt"] = langfuse_prompt
+            logger.info(
+                f"calling llm model with langfuseprompt {langfuse_prompt.is_fallback}"
+            )
+        with langfuse.start_as_current_observation(**gen_span_kwargs) as gen_span:
             try:
                 logger.info(f"calling llm model {self.llm_provider.model_name}")
                 answer = await self.llm_provider.generate(prompt)

@@ -1,3 +1,5 @@
+from langfuse import get_client
+
 from app.config import settings
 from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
@@ -54,7 +56,12 @@ _prompt_manager: PromptManager | None = None
 def get_prompt_manager() -> PromptManager:
     global _prompt_manager
     if _prompt_manager is None:
-        _prompt_manager = PromptManager(dir=settings.prompts_dir)
+        _prompt_manager = PromptManager(
+            dir=settings.prompts_dir,
+            langfuse_client=get_client()
+            if settings.prompt_source == "langfuse"
+            else None,
+        )
     return _prompt_manager
 
 

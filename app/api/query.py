@@ -82,7 +82,9 @@ async def query_documents(
 
             except Exception as e:
                 logger.exception("query failed")
-                span.update(output={"error": str(e)}, status_message="error")
+                span.update(
+                    output={"error": str(e)}, level="ERROR", status_message="error"
+                )
                 langfuse.flush()
                 raise HTTPException(
                     status_code=500,
