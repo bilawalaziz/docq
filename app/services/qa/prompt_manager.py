@@ -20,9 +20,6 @@ class PromptManager:
     def __init__(self, dir: str):
 
         self.prompt_dir = Path(dir)
-        logger.info(
-            f"prompt dir variables self:{self.prompt_dir} dir[{dir},settings.dir[{settings.prompts_dir}]"
-        )
         self._cache: Dict[str, PromptTemplate] = {}
 
     def get_prompt(self, prompt_name: str) -> PromptTemplate:
