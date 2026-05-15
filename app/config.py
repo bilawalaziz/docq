@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     prompt_source: str = "file"
     prompts_dir: str = "/app/prompts"
     prompt_label: str = "qa-default"
+    prompt_cache_ttl: int = 60
 
 
 settings = Settings()
