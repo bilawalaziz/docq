@@ -1,10 +1,11 @@
 import time
 import uuid
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from app.api.schemas.query import QueryRequest, QueryResponse
-from app.services.qa import answer_question
+from app.services.qa import QAService
 from app.core.logging import get_logger
+from app.dependencies import get_qa_service
 from langfuse import get_client, Langfuse, propagate_attributes
 
 
@@ -20,7 +21,9 @@ async def redirect_trailing_slash(req: QueryRequest, request: Request):
 
 
 @router.post("", response_model=QueryResponse)
-async def query_documents(req: QueryRequest, request: Request):
+async def query_documents(
+    req: QueryRequest, request: Request, qa_service: QAService = Depends(get_qa_service)
+):
     """
     Ask a question about the uploaded documents.
     Returns an answer with citations and retrieval sources.
@@ -60,7 +63,7 @@ async def query_documents(req: QueryRequest, request: Request):
                     else None
                 )
 
-                result = await answer_question(
+                result = await qa_service.answer_question(
                     query=req.question,
                     top_k=req.top_k,
                     document_ids=doc_ids,
@@ -73,15 +76,13 @@ async def query_documents(req: QueryRequest, request: Request):
 
                 # Update the root span with the final output
                 span.update(output=result)
-                langfuse.flush()  # send immediately (fine for low-traffic dev)
+                langfuse.flush()  # send immediately
 
                 return QueryResponse(**result)
 
             except Exception as e:
                 logger.exception("query failed")
-                span.update(output=result)(
-                    output={"error": str(e)}, status_message="error"
-                )
+                span.update(output={"error": str(e)}, status_message="error")
                 langfuse.flush()
                 raise HTTPException(
                     status_code=500,

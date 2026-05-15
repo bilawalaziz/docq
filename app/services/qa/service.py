@@ -1,91 +1,121 @@
-import os
 import time
-import ollama
-from app.services.retrieval import HybridRetriever, VectorRetriever
+from typing import Any, Dict, List
+
+from app.services.retrieval.base import ChunkResult
 from app.services.text_utils import clean_text
 from app.config import settings
 from app.core.logging import get_logger
 from langfuse import observe, Langfuse
 
+from app.services.llm.base import LLMProvider
+from app.services.qa.prompt_manager import PromptManager, PromptNotFound
+from langchain_core.prompts import PromptTemplate
+
 logger = get_logger(__name__)
 
-if os.getenv("RETRIEVER", "hybrid").lower() == "vector":
-    retriever = VectorRetriever()
-else:
-    retriever = HybridRetriever()
 
+class QAService:
+    def __init__(
+        self, retriever, prompt_manager: PromptManager, llm_provider: LLMProvider
+    ):
+        self.retriever = retriever
+        self.prompt_manager = prompt_manager
+        self.llm_provider = llm_provider
 
-@observe
-async def answer_question(
-    query: str,
-    top_k: int = 5,
-    document_ids: list[str] = None,
-    trace_id: str = None,
-) -> dict:
+    @observe
+    async def answer_question(
+        self,
+        query: str,
+        top_k: int = 5,
+        document_ids: list[str] = None,
+        trace_id: str = None,
+    ) -> dict:
 
-    start = time.time()
-    # Retrieve
-    results = await retriever.retrieve(query, top_k=top_k, filter_doc_ids=document_ids)
-    logger.info(
-        f"DEBUG results type: {type(results)}, len: {len(results) if results else 0}, bool: {bool(results)}"
-    )
-    if not results:
+        start = time.time()
+        # Retrieve
+        results = await self.retriever.retrieve(
+            query, top_k=top_k, filter_doc_ids=document_ids
+        )
+        logger.info(
+            f"DEBUG results type: {type(results)}, len: {len(results) if results else 0}, bool: {bool(results)}"
+        )
+        if not results:
+            elapsed = (time.time() - start) * 1000
+            return {
+                "answer": "No relevant documents found.",
+                "sources": [],
+                "processing_time_ms": elapsed,
+            }
+
+        # Build context
+        context = self._build_context(results)
+        prompt_text = self._build_prompt(query, context)
+
+        answer = await self._call_llm(prompt_text, query, context)
+        answer = (
+            answer.strip()
+            if answer
+            else "My Lord, i could not answer, i looked into whole unviverse!"
+        )
+
         elapsed = (time.time() - start) * 1000
+
+        sources = self._prepare_sources(results)
+
         return {
-            "answer": "No relevant documents found.",
-            "sources": [],
+            "answer": answer.strip(),
+            "sources": sources,
             "processing_time_ms": elapsed,
         }
 
-    # Build context
-    context = "\n\n".join(f"[Source: chunk {r.chunk_id}]\n{r.text}" for r in results)
-    prompt = f"""You are a helpful assistant answering questions based on provided document excerpts.
-If the answer cannot be found in the excerpts, say so.
-Always cite the source chunk IDs when using information.
+    def _build_context(self, chunks: List[ChunkResult]) -> str:
+        """Format retrieved chunks into a context string."""
+        parts = [f"[Source: chunk {c.chunk_id}]\n{c.text}" for c in chunks]
+        return "\n\n".join(parts)
 
-Context:
-{context}
-
-Question: {query}
-
-Answer (with citations):"""
-
-    # Call LLM
-    with Langfuse().start_as_current_observation(
-        as_type="generation",
-        name="llm-answer",
-        model=settings.ollama_model,
-        input={"query": query, "context": context, "prompt": prompt[:500]},
-    ) as gen_span:
+    def _build_prompt(self, query: str, context: str) -> str:
+        """get prompt template and formulate user prompt"""
         try:
-            client = ollama.Client(host=settings.ollama_host)
-            response = client.chat(
-                model=settings.ollama_model,
-                messages=[{"role": "user", "content": prompt}],
-                options={"temperature": 0.0},
+            template: PromptTemplate = self.prompt_manager.get_prompt(
+                settings.prompt_label
             )
-            answer = response["message"]["content"]
-            if gen_span:
-                gen_span.update(output=answer)
-        except Exception as e:
-            logger.exception("ollama call failed")
-            answer = "Sorry, the answer generation service is temporarily unavailable."
-            if gen_span:
-                gen_span.update(output=answer, status_message="error")
-        finally:
-            if gen_span:
-                gen_span.end()
+        except PromptNotFound:
+            logger.warning("prompt not found")
+            template = self.prompt_manager.get_prompt("qa-default")
+        return template.format(context=context, query=query)
 
-    elapsed = (time.time() - start) * 1000
+    async def _call_llm(self, prompt: str, query: str, context: str) -> str:
+        with Langfuse().start_as_current_observation(
+            as_type="generation",
+            name="llm-answer",
+            model=self.llm_provider.model_name,
+            input={"query": query, "context": context, "prompt": prompt[:500]},
+        ) as gen_span:
+            try:
+                logger.info(f"calling llm model {self.llm_provider.model_name}")
+                answer = await self.llm_provider.generate(prompt)
+                if gen_span:
+                    gen_span.update(output=answer)
+                return answer
+            except Exception as e:
+                logger.exception(f"failed llm call {e}")
+                error_resp = (
+                    f"My Lord, my llm failed to respond, plz try later!! check {e}"
+                )
+                if gen_span:
+                    gen_span.update(output=error_resp, status_message="error")
+                return error_resp
+            finally:
+                if gen_span:
+                    gen_span.end()
 
-    sources = [
-        {
-            "chunk_id": r.chunk_id,
-            "score": r.score,
-            "document_name": r.document_name,
-            "text_preview": clean_text(r.text)[:300],
-        }
-        for r in results
-    ]
-
-    return {"answer": answer.strip(), "sources": sources, "processing_time_ms": elapsed}
+    def _prepare_sources(self, chunks: List[ChunkResult]) -> List[Dict[str, Any]]:
+        return [
+            {
+                "chunk_id": c.chunk_id,
+                "score": c.score,
+                "document_name": c.document_name,
+                "text_preview": clean_text(c.text)[:300],
+            }
+            for c in chunks
+        ]

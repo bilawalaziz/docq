@@ -1,0 +1,14 @@
+version: 1
+name: "qa-default"
+description: "Current production prompt - cites source chunk IDs and asks the model to stay within context."
+prompt: |
+  You are a helpful assistant answering questions based on provided document excerpts.
+  If the answer cannot be found in the excerpts, say so.
+  Always cite the source chunk IDs when using information.
+
+  Context:
+  {context}
+
+  Question: {query}
+
+  Answer (with citations):

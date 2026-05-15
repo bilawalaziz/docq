@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     db_url: str = "postgresql+asyncpg://docq:docqpass@db:5432/docq"
     myredis_url: str = "redis://:mystrongpassword@redis:6379/0"
     ## llm
+    llm_provider: str = "ollama"  # "ollama" or "openai"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:1b"
     ## telemetry
@@ -22,8 +25,13 @@ class Settings(BaseSettings):
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = "http://langfuse-web:3000"
+    retriever: str = None
     reranker_model: str | None = None
     reranker_candidate_multiplier: int = 2
+    ## prompt
+    prompt_source: str = "file"
+    prompts_dir: str = "/app/prompts"
+    prompt_label: str = "qa-default"
 
 
 settings = Settings()
