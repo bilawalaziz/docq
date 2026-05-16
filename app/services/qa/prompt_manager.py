@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import time
 import yaml
 from pathlib import Path
@@ -63,12 +66,13 @@ class PromptManager:
             data = yaml.safe_load(f)
 
         template = PromptTemplate.from_template(data["prompt"])
-
+        signature = self.create_hmac(template)
         template.metadata = {
             "version": data.get("version"),
             "name": data.get("name"),
             "description": data.get("description", ""),
             "source": "file",
+            "signature": signature,
         }
 
         self._cache[prompt_name] = (time.time(), template)
@@ -90,12 +94,15 @@ class PromptManager:
                 return None
 
             template = PromptTemplate.from_template(lf_prompt.get_langchain_prompt())
+
+            signature = self.create_hmac(template.dict())
             template.metadata = {
                 "version": lf_prompt.version,
                 "name": lf_prompt.name,
                 "config": lf_prompt.config,
                 "source": "langfuse",
                 "lf_prompt": lf_prompt,
+                "signature": signature,
             }
             logger.info(
                 f"Loaded prompt '{prompt_name}' from Langfuse (v{lf_prompt.version})"
@@ -116,3 +123,45 @@ class PromptManager:
     def clear_cache(self):
         """clear local cache"""
         self._cache.clear()
+
+    def get_cache(self):
+        """return current instance of cache"""
+        return self._cache
+
+    def update_cahce(self, name: str, template: PromptTemplate):
+        cached = self._cache.get(name)
+        if cached:
+            self._cache.update(name, (time.time(), template))
+            logger.info(f"Cache is updated with new prompt template: {name}.")
+        else:
+            self._cache[name] = (time.time(), template)
+            logger.info(f"New prompt template: {name} is stored in cache.")
+
+    def create_hmac(self, template: PromptTemplate, secret_key: str = None) -> str:
+        """Create signature for prompt template"""
+        try:
+            if not secret_key:
+                secret_key = settings.langfuse_secret_key
+            template_json = json.dumps(
+                template.dict(), sort_keys=True, separators=(",", ":")
+            )
+
+            signature = hmac.new(
+                secret_key.encode("utf-8"),
+                template_json.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+
+            return signature
+        except Exception as e:
+            logger.warning(f" exception occurred while creating signature {e}")
+            return None
+
+    def _validate_hmac(
+        self, template: PromptTemplate, signature: str, secret_key: str = None
+    ) -> bool:
+        """Validate signature of prompt template"""
+        if not secret_key:
+            secret_key = settings.langfuse_secret_key
+        expected_signature = self.create_hmac(template, secret_key)
+        return hmac.compare_digest(expected_signature, signature)

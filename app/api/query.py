@@ -32,9 +32,9 @@ async def query_documents(
 
     langfuse = get_client()
     logger.info("!!!received redirected request!!!")
-    trace_id = Langfuse.create_trace_id()
+    trace_id = langfuse.create_trace_id()
+    user_id = request.headers.get("X-User-Id", "testuser")
 
-    # Use the global Langfuse client – automatically reads env vars
     with langfuse.start_as_current_observation(
         trace_context={"trace_id": trace_id},
         name="docq-query",
@@ -42,7 +42,7 @@ async def query_documents(
         level="DEFAULT",
         metadata={
             "client_ip": request.client.host if request.client else "unknown",
-            "user_id": "anonymous",
+            "user_id": user_id,
             "tags": ["docq"],
         },
     ) as span:

@@ -121,6 +121,7 @@ class QAService:
                 if gen_span:
                     gen_span.end()
 
+    @observe
     def _prepare_sources(self, chunks: List[ChunkResult]) -> List[Dict[str, Any]]:
         return [
             {
@@ -131,3 +132,7 @@ class QAService:
             }
             for c in chunks
         ]
+
+    @property
+    def client(self):
+        return self._client
