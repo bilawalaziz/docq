@@ -105,9 +105,11 @@ class QAService:
         with langfuse.start_as_current_observation(**gen_span_kwargs) as gen_span:
             try:
                 logger.info(f"calling llm model {self.llm_provider.model_name}")
-                answer = await self.llm_provider.generate(prompt)
+                answer, usage, metadata = await self.llm_provider.generate(prompt)
                 if gen_span:
-                    gen_span.update(output=answer)
+                    gen_span.update(
+                        output=answer, usage_details=usage, metadata=metadata
+                    )
                 return answer
             except Exception as e:
                 logger.exception(f"failed llm call {e}")

@@ -5,7 +5,7 @@ from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
 from app.services.qa.prompt_manager import PromptManager
 from app.services.qa.prompt_service import PromptService
-from app.services.qa.service import QAService
+from app.services.qa.qa_service import QAService
 from app.services.retrieval.base import RetrieverProtocol
 from app.services.retrieval.hybrid import HybridRetriever
 from app.services.retrieval.vector import VectorRetriever

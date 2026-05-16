@@ -18,7 +18,32 @@ class OllamaProvider(LLMProvider):
             prompt=prompt,
             options={"temperature": 0.0, **kwargs},
         )
-        return response["response"]
+        answer = response["response"]
+        usage, metadata = self.extract_ollama_usage_metadata(response)
+        return answer, usage, metadata
+
+    def extract_ollama_usage_metadata(self, response: dict) -> tuple[dict, dict]:
+        prompt_tokens = response.get("prompt_eval_count", 0)
+        completion_tokens = response.get("eval_count", 0)
+
+        usage_details = {
+            "input": prompt_tokens,
+            "output": completion_tokens,
+            "total": prompt_tokens + completion_tokens,
+        }
+        # cost_details={},
+
+        metadata = {
+            "done_reason": response.get("done_reason"),
+            "total_duration_ms": response.get("total_duration", 0) / 1_000_000,
+            "prompt_eval_duration_ms": response.get("prompt_eval_duration", 0)
+            / 1_000_000,
+            "eval_duration_ms": response.get("eval_duration", 0) / 1_000_000,
+            "load_duration_ms": response.get("load_duration", 0) / 1_000_000,
+        }
+        logger.info(f"LLM USAGE: [{usage_details}]")
+
+        return usage_details, metadata
 
     @property
     def model_name(self):
