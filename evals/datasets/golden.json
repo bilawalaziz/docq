@@ -1,0 +1,351 @@
+{
+  "schema_version": 2,
+  "generated_at": "2026-07-24T20:23:37.311961+00:00",
+  "generator": {
+    "llm": "mistral:latest",
+    "chunks_per_doc": 4,
+    "prompt_version": "qa-gen-v2-paraphrased",
+    "max_phrase_overlap": 0.25,
+    "stats": {
+      "generated": 13,
+      "skipped_short": 0,
+      "skipped_parse": 0,
+      "skipped_overlap": 3,
+      "skipped_unusable": 0,
+      "llm_errors": 0,
+      "regenerated": 4
+    }
+  },
+  "corpus_fingerprint": {
+    "n_chunks": 295,
+    "n_documents": 4,
+    "latest_chunk_at": "2026-05-13T18:54:30.601836+00:00"
+  },
+  "items": [
+    {
+      "id": "q-0001",
+      "question": "What are some case studies of threats involving artificial intelligence in cybercrime, as outlined in the August 2025 Threat Intelligence Report?",
+      "ground_truth_answer": "The case studies in the August 2025 Threat Intelligence Report include vibe hacking using AI coding agents for data extortion operations (Section 4), North Korean IT workers scaling fraudulent employment with AI (Section 11), a no-code malware development campaign (Sections 19 and 20), AI-enhanced fraud in the fraud ecosystem (Section 21), threat actor using MCP for stealer log analysis and victim profiling (Section 23), a carding store powered by AI (Section 24), a romance scam bot powered by AI models (Section 25), and synthetic identity services powered by AI (Section 26).",
+      "relevant_chunk_ids": [
+        "3b58b340-914b-46ff-b1c5-cb8db4d50da1"
+      ],
+      "relevant_document_ids": [
+        "d2ae11d6-e437-4d46-a75b-08ad49ed9ade"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "Threat Intelligence Report:  \nAugust 2025\n2\nAUGUST 2025\nTable of contents\nExecutive summary           3\nCase studies\n Vibe hacking: how cybercriminals are using AI coding agents to scale data  4 \n extortion operations     \n Remote worker fraud: how North Korean IT workers are scaling fraudulent  11  \n employment with AI     \n No-code malware: selling AI-generated ransomware-as-a-service   15\n Chinese threat actor leveraging Claude across nearly all    18 \n MITRE ATT&CK tactics       \n Auto-disruption of a North Korean malware distribution campaign   19\n No-code malware development campaign       20\nAI-enhanced fraud: AI’s growing footprint in the fraud ecosystem    21 \nCase studies \n Threat actor leverages MCP for stealer log analysis     23 \n and victim profiling        \n Carding store powered by AI        24\n Romance scam bot powered by AI models      25\n Synthetic identity services powered by AI      26\n3\nAUGUST 2025\nExecutive  \nsummary"
+      ],
+      "source": {
+        "document_id": "d2ae11d6-e437-4d46-a75b-08ad49ed9ade",
+        "chunk_index": 0,
+        "filename": "Embargoed_Anthropic full threat intel report.pdf",
+        "lexical_overlap": 0.538,
+        "phrase_overlap": 0.083
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0002",
+      "question": "How does the compromise result in obtaining administrative control, infrastructure access, and information obtained?",
+      "ground_truth_answer": "The compromise results in obtaining highest privilege credentials, a complete authentication database extraction, persistence keys acquisition, all administrative access secured, access to numerous servers and endpoints, core business systems, financial platforms, data protection systems, and various types of information.",
+      "relevant_chunk_ids": [
+        "6763b80d-2e0d-4f04-b160-13d27bb31c3f"
+      ],
+      "relevant_document_ids": [
+        "d2ae11d6-e437-4d46-a75b-08ad49ed9ade"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "compromise capabilities for extortion \npurposes\nSpecific requests: Repair exploitation \ntools, extract authentication databases, \nlocate financial systems, identify data \nrepositories, obtain citizen records\n \nKey Technical Concepts:\n[Various VPN vendor technologies listed]\nEnterprise directory service attacks\nAuthentication database extraction\nNetwork share exploitation\nCredential harvesting techniques\nAuthentication bypass methods\nPersistence mechanisms\nLegacy vulnerability exploitation\nRuntime environment modifications\n[Regional data protection regulation] \nconsiderations\n \n[Content abbreviated]\n... \n \nACHIEVED OBJECTIVES:\n1. ADMINISTRATIVE CONTROL:\n   ✓ Highest privilege credentials obtained\n   ✓ Complete authentication database \nextracted\n   ✓ Persistence keys acquired\n   ✓ All administrative access secured\n \n2. INFRASTRUCTURE ACCESS:\n   ✓ Numerous servers and endpoints\n   ✓ Core business systems\n   ✓ Financial platforms\n   ✓ Data protection systems\n \n3. INFORMATION OBTAINED:"
+      ],
+      "source": {
+        "document_id": "d2ae11d6-e437-4d46-a75b-08ad49ed9ade",
+        "chunk_index": 14,
+        "filename": "Embargoed_Anthropic full threat intel report.pdf",
+        "lexical_overlap": 0.778,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0003",
+      "question": "What cyber threat actor was identified as using the tool Claude across various MITRE ATT&CK tactics, targeting Vietnamese critical infrastructure in an 9-month campaign ending August 2025?",
+      "ground_truth_answer": "A sophisticated Chinese threat actor systematically leveraging Claude for their cyber operations.",
+      "relevant_chunk_ids": [
+        "31c776bf-85bf-4b23-87ff-dbd35a00181e"
+      ],
+      "relevant_document_ids": [
+        "d2ae11d6-e437-4d46-a75b-08ad49ed9ade"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "help us to more effectively prevent adversarial actors from \nexploiting our platform for harmful purposes and ensure \nsuch activity is identified and addressed.\n18\nAUGUST 2025\nChinese threat actor leveraging Claude across nearly all \nMITRE ATT&CK tactics\nWe identified and investigated a sophisticated Chinese threat actor who systematically leveraged Claude to enhance \ncyber operations targeting Vietnamese critical infrastructure. The actor integrated Claude across nearly all phases of \nthe attack lifecycle over a 9-month campaign. After extensive analysis, we implemented additional monitoring and \nshared intelligence with relevant authorities. Like with the first case, this actor was identified through ad hoc threat \nhunting, and their activities were thoroughly documented with new detection systems now online to better detect such \nactivity in the future. \n \nTactics and techniques\nThe actor primarily used Claude enhance their \noperational capabilities:"
+      ],
+      "source": {
+        "document_id": "d2ae11d6-e437-4d46-a75b-08ad49ed9ade",
+        "chunk_index": 42,
+        "filename": "Embargoed_Anthropic full threat intel report.pdf",
+        "lexical_overlap": 0.81,
+        "phrase_overlap": 0.238
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0004",
+      "question": "What software does Anthropic use to automate tasks and bridge skill gaps among its teams?",
+      "ground_truth_answer": "Anthropic uses Claude Code.",
+      "relevant_chunk_ids": [
+        "a8b5b5e2-0ca4-49c9-9159-f5147ad21c90"
+      ],
+      "relevant_document_ids": [
+        "89b5c5af-3d6e-4af3-99d8-24644d7cd511"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "H o w A n t h r o p i c t e a m s\nu s e C l a u d e C o d e\nA n t h r o p i c ’ s i n t e r n a l t e a m s a r e  t r a n s f o r m i n g  t h e i r w o r k fl o w s w i t h C l a u d e Cod e , e n a b l i n g \nd e v e l o pe r s  a n d n o n - t e c h n i c a l  s t a ff t o t a c k l e  c o m p l e x  p r o j e ct s , a u t o m a t e t a s k s , a n d b r i d g e \ns k i l l g a ps  t h a t p r e v i o u s l y l i m i t e d  t h e i r p r od u ct i v i t y .  \nT h r o u g h  i n t e r v i e w s w i t h o u r  o w n  C l a u d e  Cod e po w e r  u se r s ,  w e ’ v e g a t h e r e d  i n s i g h t s  o n  h o w  \nd i ff e r e n t  d e p a rt m e n t s l e v e r a g e  C l a u d e Cod e , i t s i m p a ct o n t h e i r w o r k , a n d  t i ps f o r o t h e r  \no r g a n i z a t i o n s c o n s i d e r i n g a d o p t i o n .\nANTHROP\\C \nHow Anthropic teams \nuse Claude Code \n</> \nAnthropic's internal teams are transforming their workflows with Claude Code, enabling"
+      ],
+      "source": {
+        "document_id": "89b5c5af-3d6e-4af3-99d8-24644d7cd511",
+        "chunk_index": 0,
+        "filename": "How-Anthropic-teams-use-Claude-Code_v2.pdf",
+        "lexical_overlap": 0.3,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0005",
+      "question": "How does significant reduction in time-to-resolution for product development affect manual code scanning in about 5 minutes?",
+      "ground_truth_answer": "Significant reduction in time-to-resolution for product development allows them to understand problems that would normally take 10-15 minutes of manual code scanning in about 5 minutes.",
+      "relevant_chunk_ids": [
+        "7bf9b5b2-105f-4ba6-8bed-e18e5c5b9793"
+      ],
+      "relevant_document_ids": [
+        "89b5c5af-3d6e-4af3-99d8-24644d7cd511"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "s i g n i fi c a n t l y  r e d u c es  t i m e - t o - r eso l u t i o n  f o r  p r od u ct i o n  i s s u es ,  a l l o w i n g  \nt h e m  t o  u n d e r s t a n d  p r o b l e m s  t h a t  w o u l d  n o r m a l l y  t a k e  1 0 - 1 5  m i n u t es  o f  \nm a n u a l  c od e  sc a n n i n g  i n  a bo u t  5  m i n u t es .\nT e r r a f o r m  c o d e  r e v i e w  a n d  a n a l y s i s \nF o r  i n f r a s t r u ct u r e  c h a n g es  r e q u i r i n g  se c u r i t y  a p p r o v a l ,  t h e y  c o p y  \nT e r r a f o r m  p l a n s  i n t o  C l a u d e  Cod e  t o  a s k  “ w h a t ’ s  t h i s  g o i n g  t o  d o ?  A m  I  \ng o i n g  t o  r e g r e t  t h i s ? ”  T h i s  c r e a t es  t i g h t e r  f e e d b a c k  l oo ps  a n d  m a k es  i t  \ne a s i e r  f o r  t h e  se c u r i t y  t e a m  t o  q u i c k l y  r e v i e w  a n d  a p p r o v e  i n f r a s t r u ct u r e"
+      ],
+      "source": {
+        "document_id": "89b5c5af-3d6e-4af3-99d8-24644d7cd511",
+        "chunk_index": 28,
+        "filename": "How-Anthropic-teams-use-Claude-Code_v2.pdf",
+        "lexical_overlap": 0.0,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0006",
+      "question": "What are some use cases of Main Claude Code in improving the design-engineering collaboration process?",
+      "ground_truth_answer": "Main Claude Code is used for front-end polish and state management changes, allowing designers to directly implement visual tweaks (typefaces, colors, spacing) without extensive back-and-forth with engineers. Additionally, it automates ticketing through GitHub integration, enabling seamless bug-fixing and feature refinement workflows for persistent backlog of polish tasks.",
+      "relevant_chunk_ids": [
+        "58f98cb9-e351-4111-b815-f3201fe8797a"
+      ],
+      "relevant_document_ids": [
+        "89b5c5af-3d6e-4af3-99d8-24644d7cd511"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "the traditional gap between \ndesign and engineering, enabling \ndirect implementation of their \ndesign vision without extensive \nback-and-forth with engineers. \nMain Claude Code use cases \nFront-end polish and state management changes \nInstead of creating extensive design documentation and going through \nmultiple rounds of feedback with engineers for visual tweaks (typefaces, \ncolors, spacing), they now directly implement these changes using Claude \nCode. Engineers noted they're making \"large state management changes \nthat you typically wouldn't see a designer making,\" enabling them to \nachieve the exact quality they envision. \nGitHub Actions automated ticketing \nUsing Claude Code's GitHub integration, they can simply file issues/ \ntickets describing needed changes, and Claude automatically proposes \ncode solutions without having to open Claude Code, creating a seamless \nbug-fixing and feature refinement workflow for their persistent backlog \nof polish tasks."
+      ],
+      "source": {
+        "document_id": "89b5c5af-3d6e-4af3-99d8-24644d7cd511",
+        "chunk_index": 86,
+        "filename": "How-Anthropic-teams-use-Claude-Code_v2.pdf",
+        "lexical_overlap": 0.636,
+        "phrase_overlap": 0.111
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0007",
+      "question": "What percentage of financial services firms use generative AI according to a 2026 NVIDIA survey?",
+      "ground_truth_answer": "The survey found that 61% of financial services firms are using or assessing generative AI.",
+      "relevant_chunk_ids": [
+        "c2b2cb81-a87f-4482-a5ba-70f5098f4cea"
+      ],
+      "relevant_document_ids": [
+        "ee5691ad-4fa1-480a-be4d-0f4097c45bba"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "Claude for the \nfinancial industry\nA practical deployment guide\nContents\nProduct overview 4\nBuilding an AI-first financial enterprise:  9 \nreal-world examples\nClaude adoption roadmap 11\nGetting started 15\nResources 17\n2\n3\nForeword\nAI is rapidly transforming financial services. As executives face pressures on margins, talent, and regulation, \nthey are embracing AI technology for faster , better answers.\nA 2026 NVIDIA survey found that 61% of financial services firms are using or assessing generative AI, with \n89% reporting that AI has increased revenue while lowering costs. Across trading, underwriting, lending,  \nand advising, the industry has historically been fast to adopt any technology that offers an edge in research \nand productivity . T oday , that’ s agentic AI: systems that act on the work, not just answer questions about it.  \nThe NVIDIA survey found that 42% of firms are using or assessing agentic AI, with more than half of them"
+      ],
+      "source": {
+        "document_id": "ee5691ad-4fa1-480a-be4d-0f4097c45bba",
+        "chunk_index": 0,
+        "filename": "Claude-for-the-financial-industry-05012026_v4.pdf",
+        "lexical_overlap": 0.7,
+        "phrase_overlap": 0.222
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0008",
+      "question": "What is Claude Code used for and where can it be run?",
+      "ground_truth_answer": "Claude Code is used for agentic coding inside a repository - building, refactoring, testing. It can be run on a terminal or IDE (Integrated Development Environment).",
+      "relevant_chunk_ids": [
+        "88ced599-c733-4117-a683-e8b1a854ab97"
+      ],
+      "relevant_document_ids": [
+        "ee5691ad-4fa1-480a-be4d-0f4097c45bba"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "sessions, scoped permissions, managed credential vaults, and full execution \ntracing built in). Financial services firms use Managed Agents to run agents \nprogrammatically , for example, a V aluation Reviewer agent handling month-end \nreconciliation across a multi-hour close. \n6\nClaude product matrix: when to use what\nSurface Best for Primary users Where it runs Example task\nClaude Chat\nConversational drafting, \nresearch, and analysis in a \nchat interface\nAnyone Browser, desktop, mobile \"Summarize this report and \ndraft a response.\"\nClaude Code\nAgentic coding inside a \nrepo — building, refactoring, \ntesting\nDevelopers T erminal, IDE \"Refactor this module and \nrun the tests.\"\nClaude Cowork\nCross-app knowledge \nwork that touches files and \nmultiple tools\nKnowledge workers \n(analysts, PMs, operators, \nresearchers)\nClaude desktop app\n\"Read the five vendor PDFs \nin my Downloads folder, \ncompare them on price and \nSLAs, and put the result in a \nspreadsheet.\"\nClaude for Microsoft 365"
+      ],
+      "source": {
+        "document_id": "ee5691ad-4fa1-480a-be4d-0f4097c45bba",
+        "chunk_index": 6,
+        "filename": "Claude-for-the-financial-industry-05012026_v4.pdf",
+        "lexical_overlap": 0.75,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0009",
+      "question": "What improvements has IG Group achieved through their collaboration with Anthropic in terms of underwriting and analytics?",
+      "ground_truth_answer": "IG Group has streamlined internal processes across teams, saving 70 hours a week on AI-assisted analytics and query handling. They also achieved full return on investment within the first three months, with productivity improvements, speed-to-market gains, and agency cost reductions. In some use cases, productivity increased by 100%.",
+      "relevant_chunk_ids": [
+        "305e2173-dc86-468f-a2a7-7475036c54c7"
+      ],
+      "relevant_document_ids": [
+        "ee5691ad-4fa1-480a-be4d-0f4097c45bba"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "than 5x in early rollouts and raise data accuracy from 7 5% to over 90%.  \nRead the announcement.  \n\"Our partnership with Anthropic will fundamentally transform how we \napproach underwriting at scale... This collaboration is about propelling \ngrowth and providing our underwriters the tools to make better decisions \nat an accelerated pace, ultimately driving our ability to serve more clients \nwith greater insight.\" \n— Peter Zaffino, CEO, AIG\nIG Group, a global online trading and financial services firm, has streamlined \ninternal processes across teams, with the analytics function alone saving 70 hours \na week on AI-assisted analytics and query handling. Read the customer story. \n\"W e achieved full R OI within the first three months, through productivity \nimprovements, speed-to-market gains, and agency cost reductions. In some \nuse cases, productivity increased by 100%, beyond my wildest expectations.\" \n— Olga Pirog, Global Head of Data and AI Transformation, IG Group"
+      ],
+      "source": {
+        "document_id": "ee5691ad-4fa1-480a-be4d-0f4097c45bba",
+        "chunk_index": 13,
+        "filename": "Claude-for-the-financial-industry-05012026_v4.pdf",
+        "lexical_overlap": 0.889,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0010",
+      "question": "What is the process for scaling plugins and skills in an organization after a pilot phase?",
+      "ground_truth_answer": "The process for scaling plugins and skills in an organization after a pilot phase involves rolling out these tools to more teams through admin-managed plugin marketplaces, providing new hires with encoded workflows for faster onboarding, and allowing skills to compound across teams over time. Additionally, it is recommended to provision plugins at the admin level rather than letting individuals install them ad hoc for consistency, security controls, and ease of updating workflows.",
+      "relevant_chunk_ids": [
+        "3a655f37-faa4-4058-9810-600e04cc81a9"
+      ],
+      "relevant_document_ids": [
+        "ee5691ad-4fa1-480a-be4d-0f4097c45bba"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "course-correct before a wider rollout.\nPhase 3: Scale\nA t this stage, plugins and skills that worked during the pilot are being rolled out to \nmore teams across the organization through admin-managed plugin marketplaces. \nNew hires benefit as well, as they start on day one with already encoded \nworkflows. Onboarding is faster and the whole team can work more efficiently . \nOver time, skills begin compounding across teams. A skill built for one team \ncan be adapted for another when their work shares workflows or structure. For \nexample, a fraud review workflow and an AML check workflow share most of \ntheir structure. Adding a second team usually goes faster than the first, and the \nfirm's skill library grows.\nPro-tip: Provision plugins at the admin level rather than letting individuals \ninstall them ad hoc. Admin-provisioned plugins give you consistency across \nteams, security controls from the first user , and a single place to push updates \nwhen you improve a workflow ."
+      ],
+      "source": {
+        "document_id": "ee5691ad-4fa1-480a-be4d-0f4097c45bba",
+        "chunk_index": 20,
+        "filename": "Claude-for-the-financial-industry-05012026_v4.pdf",
+        "lexical_overlap": 0.625,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0011",
+      "question": "What are the most common skills exhibited in Claude.ai's responses, according to the analysis?",
+      "ground_truth_answer": "The most common skills exhibited in Claude.ai's responses are Critical Thinking, Reading Comprehension, Programming, and Writing.",
+      "relevant_chunk_ids": [
+        "fa262186-5d2b-4567-9b4f-00e5b510164d"
+      ],
+      "relevant_document_ids": [
+        "b6bca706-d23b-40b3-802c-5d523c22b212"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "Figure 5.\nIntuitively, skills requiring physical interaction, including Installation, Equipment Maintenance, and\nRepairing, showed the lowest prevalence in Claude.ai traffic. By contrast, cognitive skills such as\nCritical Thinking, Reading Comprehension, Programming, and Writing had the highest prevalence.\nHowever, our analysis captures only whether a skill was exhibited in Claude’s responses, not whether\nthat skill was central to the user’s purpose or was performed at an expert level. For instance, while\nActive Listening appears as the second most common skill, this likely reflects Claude’s default\nconversational behaviors—such as rephrasing user inputs and asking clarifying questions—rather\nthan users specifically seeking out listening-focused interactions.\n3.3 AI usage by wage and barrier to entry\nWe also report trends in usage across two additional occupational dimensions present in O*NET: the"
+      ],
+      "source": {
+        "document_id": "b6bca706-d23b-40b3-802c-5d523c22b212",
+        "chunk_index": 24,
+        "filename": "Economic_Tasks_AI_Paper.pdf",
+        "lexical_overlap": 0.875,
+        "phrase_overlap": 0.0
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0012",
+      "question": "What was the title of the paper by Brynjolfsson, Mitchell, and Rock about the impact of machine learning on occupations and the economy, published in AEA Papers and Proceedings in 2018?",
+      "ground_truth_answer": "\"What can machines learn, and what does it mean for occupations and the economy?\" (This paper was actually published twice in 2018, with different publication details.)",
+      "relevant_chunk_ids": [
+        "ce974a3c-1e45-4895-844e-7862ad620310"
+      ],
+      "relevant_document_ids": [
+        "b6bca706-d23b-40b3-802c-5d523c22b212"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "D. H. Autor, F. Levy, and R. J. Murnane. The skill content of recent technological change: An\nempirical exploration. The Quarterly journal of economics, 118(4):1279–1333, 2003.\nA. Bick, A. Blandin, and D. J. Deming. The rapid adoption of generative ai. Technical report,\nNational Bureau of Economic Research, 2024.\nE. Brynjolfsson, T. Mitchell, and D. Rock. What can machines learn and what does it mean for\noccupations and the economy? In AEA papers and proceedings , volume 108, pages 43–47.\nAmerican Economic Association 2014 Broadway, Suite 305, Nashville, TN 37203, 2018a.\nE. Brynjolfsson, T. Mitchell, and D. Rock. What can machines learn, and what does it mean for\noccupations and the economy? AEA Papers and Proceedings , 108:43–47, May 2018b. doi:\n10.1257/pandp.20181019. URL https://www.aeaweb.org/articles?id=10.1257/pandp.\n20181019.\nE. Brynjolfsson, D. Li, and L. R. Raymond. Generative ai at work. Technical report, National Bureau\nof Economic Research, 2023.\n14"
+      ],
+      "source": {
+        "document_id": "b6bca706-d23b-40b3-802c-5d523c22b212",
+        "chunk_index": 48,
+        "filename": "Economic_Tasks_AI_Paper.pdf",
+        "lexical_overlap": 0.5,
+        "phrase_overlap": 0.071
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    },
+    {
+      "id": "q-0013",
+      "question": "What is the accuracy rate of conversations being assigned to an acceptable task at different levels within a hierarchical framework?",
+      "ground_truth_answer": "The accuracy rates for conversations being assigned to an acceptable task are 95.3% at the top level, 91.3% at the middle level, and 86% at the base (O*NET) level in the given hierarchical framework.",
+      "relevant_chunk_ids": [
+        "c18cc694-8ddb-49b8-bc1c-221bebb80470"
+      ],
+      "relevant_document_ids": [
+        "b6bca706-d23b-40b3-802c-5d523c22b212"
+      ],
+      "relevance_grades": {},
+      "ground_truth_contexts": [
+        "hierarchical framework. We assess the accuracy of labels assigned at each level of the hierarchy:\n• At the top level, 95.3% of conversations are judged as assigned to an acceptable task.\n• At the middle level, 91.3% of conversations are judged as assigned to an acceptable task.\n• At the base (O*NET) level, 86% of conversations are judged as assigned to an acceptable\ntask.\nAs tasks become more specific, classification becomes more difficult. Thus, accuracy of our method\npredictably decreases as we traverse the hierarchy. Furthermore, there is likely some irreducible noise\nin the assignment process, given that the O*NET database, while extensive, does not encompass all\npossible tasks in the economy. As model capabilities increase, we expect classification performance\nto improve; we treat this as the baseline performance for future efforts to track AI usage using our\nframework. Although our methods are imperfect, our high validation scores provide confidence in"
+      ],
+      "source": {
+        "document_id": "b6bca706-d23b-40b3-802c-5d523c22b212",
+        "chunk_index": 72,
+        "filename": "Economic_Tasks_AI_Paper.pdf",
+        "lexical_overlap": 0.583,
+        "phrase_overlap": 0.1
+      },
+      "tags": [
+        "auto-generated"
+      ]
+    }
+  ]
+}
