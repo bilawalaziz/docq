@@ -1,7 +1,5 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from app.services.document import upload_document, get_doc_status
-from app.db.session import AsyncSessionLocal
-from app.db.models import Document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 

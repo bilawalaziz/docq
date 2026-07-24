@@ -40,3 +40,11 @@ dev = [
     "httpx>=0.28.1",
     "pytest>=9.0.3",
 ]
+
+[tool.ruff]
+# Auto-generated migrations are not hand-maintained code.
+extend-exclude = ["alembic/versions"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

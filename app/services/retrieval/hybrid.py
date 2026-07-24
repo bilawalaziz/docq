@@ -4,7 +4,7 @@ from sqlalchemy import select, text as sql_text
 from rank_bm25 import BM25Okapi
 
 from app.db.models import Document
-from .base import RetrieverProtocol, ChunkResult, get_reranker
+from .base import ChunkResult, get_reranker
 from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
 from app.config import settings

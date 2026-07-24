@@ -1,7 +1,7 @@
 import asyncio
 from typing import List
 from sqlalchemy import select, text as sql_text
-from app.db.models import Document, DocumentChunk
+from app.db.models import Document
 from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
 from app.core.logging import get_logger

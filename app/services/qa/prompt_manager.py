@@ -108,7 +108,7 @@ class PromptManager:
                 f"Loaded prompt '{prompt_name}' from Langfuse (v{lf_prompt.version})"
             )
             return template
-        except Exception as e:
+        except Exception:
             logger.exception(
                 f"exception occurred while loading prompt {prompt_name} template from langfuse."
             )

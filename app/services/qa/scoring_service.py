@@ -1,5 +1,4 @@
 # app/services/scoring.py
-import asyncio
 from ragas import evaluate
 from ragas.metrics import Faithfulness, AnswerRelevancy
 from ragas.llms import LangchainLLMWrapper
