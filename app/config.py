@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     retriever: str = None
     reranker_model: str | None = None
     reranker_candidate_multiplier: int = 2
+    ## colbert reranking sidecar (isolated: its library pins an older
+    ## sentence-transformers than this application requires)
+    colbert_url: str = "http://colbert-reranker:8200"
+    colbert_timeout: int = 60
     ## chroma
     chroma_host: str = "chroma"
     chroma_port: int = 8000

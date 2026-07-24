@@ -124,6 +124,25 @@ services:
     networks:
       - app_net
 
+  # ColBERT late-interaction reranking. Isolated in its own container because
+  # pylate pins sentence-transformers==5.3.0 and the app needs >=5.4.1.
+  # Internal-only, no host port.
+  colbert-reranker:
+    build: ./colbert_reranker
+    environment:
+      - COLBERT_MODEL=${COLBERT_MODEL:-lightonai/GTE-ModernColBERT-v1}
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8200/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      - app_net
+
   # ------------------------------------------------------------
   # Langfuse Observability Platform
   # ------------------------------------------------------------
