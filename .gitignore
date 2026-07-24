@@ -176,7 +176,7 @@ sample1.pdf
 pdf_generator/
 hf_cache/
 data/
-scripts/
+# scripts/ is tracked; only its generated output is not.
 AI*
 error.md
 *.pdf
