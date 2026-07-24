@@ -40,11 +40,12 @@ services:
         condition: service_started
     volumes:
       - .:/app
+      - hf_cache:/root/.cache/huggingface
     networks:
       - app_net
 
   worker:
-    build: .
+    image: docq-api:latest
     command: >
       celery -A app.celery_app worker
       --pool=solo
@@ -58,16 +59,26 @@ services:
       - redis
     volumes:
       - .:/app
+      - hf_cache:/root/.cache/huggingface
     networks:
       - app_net
 
   ollama:
     image: ollama/ollama:latest
     container_name: ollama
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
     volumes:
       - ~/.ollama:/root/.ollama
     ports:
       - "${OLLAMA_PORT:-11435}:11434"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     restart: unless-stopped
     command: serve
     networks:
@@ -148,21 +159,18 @@ services:
 
   streamlit:
     build:
-      context: .
-      dockerfile: frontend/Dockerfile
-    command: streamlit run frontend/app.py --server.port=8501 --server.address=0.0.0.0
+      context: ./frontend
+      dockerfile: Dockerfile
+    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0
     ports:
       - "${STREAMLIT_PORT:-8501}:8501"
     env_file:
-      - .env
-    depends_on:
-      - api
-    volumes:
-      - .:/app
+      - .env.frontend
     networks:
       - app_net
 
 volumes:
+  hf_cache:
   pgdata:
   clickhouse_data:
   minio_data:

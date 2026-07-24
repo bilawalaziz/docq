@@ -143,7 +143,7 @@ class PromptManager:
             if not secret_key:
                 secret_key = settings.langfuse_secret_key
             template_json = json.dumps(
-                template.dict(), sort_keys=True, separators=(",", ":")
+                template, sort_keys=True, separators=(",", ":")
             )
 
             signature = hmac.new(

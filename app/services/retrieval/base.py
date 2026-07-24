@@ -27,8 +27,8 @@ _reranker = None
 def get_reranker():
     """Return the reranker instance if RERANKER_MODEL is set, else None."""
     global _reranker
-    if _reranker is None and settings.RERANKER_MODEL:
+    if _reranker is None and settings.reranker_model:
         from app.services.reranker import Reranker
 
-        _reranker = Reranker(settings.RERANKER_MODEL)
+        _reranker = Reranker(settings.reranker_model)
     return _reranker

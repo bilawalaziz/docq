@@ -161,6 +161,7 @@ activemq-data/
 
 # Environments
 .env
+.env*
 .env.example
 .envrc
 .venv
@@ -178,12 +179,11 @@ data/
 scripts/
 AI*
 error.md
-sample*.pdf
+*.pdf
 .env.local
 frontend/
-requirements-heavy.txt
-requirements-light.txt
-
+requirements-*
+docker-compose-*
 # Spyder project settings
 .spyderproject
 .spyproject
@@ -243,3 +243,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+app/services/qa/service_old.py
+clickhouse-config.xml
+.dockerignore
+
