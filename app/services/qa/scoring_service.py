@@ -12,8 +12,18 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-def get_evaluator_llm(model: str = "mistral:latest", base_url: str = "http://ollama:11434"):
-    return LangchainLLMWrapper(ChatOllama(model=model, base_url=base_url, temperature=0))
+def get_evaluator_llm(model: str | None = None, base_url: str | None = None):
+    # Defaults come from settings so EVAL_OLLAMA_MODEL / EVAL_OLLAMA_HOST take
+    # effect; they were previously hardcoded here and the env vars did nothing.
+    from evals.generation import evaluator_host, evaluator_model_name
+
+    return LangchainLLMWrapper(
+        ChatOllama(
+            model=model or evaluator_model_name(),
+            base_url=base_url or evaluator_host(),
+            temperature=0,
+        )
+    )
 
 def get_evaluator_embeddings():
     return LangchainEmbeddingsWrapper(

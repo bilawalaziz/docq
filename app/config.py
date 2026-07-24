@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     chroma_port: int = 8000
     chroma_timeout: int = 30
     chroma_enabled: bool = False
+    ## evaluation judges (these exist in .env but were previously undeclared,
+    ## so pydantic-settings dropped them and the evaluators used hardcoded values)
+    eval_ollama_model: str = ""
+    eval_ollama_host: str = ""
     ## prompt
     prompt_source: str = "file"
     prompts_dir: str = "/app/prompts"
