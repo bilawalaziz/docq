@@ -8,6 +8,7 @@
 import argparse
 import asyncio
 import sys
+from pathlib import Path
 
 from evals.dataset import DEFAULT_DATASET_PATH, load_dataset, save_dataset
 
@@ -46,6 +47,38 @@ async def _migrate(args) -> int:
             f"  {stats.unmatched} item(s) could not be matched to a chunk and stay "
             "unlabeled; they are skipped when scoring retrieval."
         )
+    return 0
+
+
+async def _run(args) -> int:
+    from evals.compare import check_configs_comparable, compare
+    from evals.configs import resolve
+    from evals.report import DEFAULT_REPORT_DIR, render_comparison, save_json, save_markdown
+    from evals.runner import run_configs
+
+    configs = resolve([c.strip() for c in args.configs.split(",") if c.strip()])
+    skipped = [c.name for c in configs if c.requires_network and not args.allow_network]
+    if skipped:
+        print(f"Skipping network-dependent configs (pass --allow-network): {skipped}")
+        configs = [c for c in configs if c.name not in skipped]
+    if not configs:
+        print("No configurations left to run.", file=sys.stderr)
+        return 1
+
+    dataset = load_dataset(args.input)
+    runs = await run_configs(
+        configs, dataset, use_content_grouping=not args.no_content_grouping
+    )
+    comparison = compare(runs, baseline_name=args.baseline)
+    comparison.warnings.extend(check_configs_comparable(configs))
+
+    print()
+    print(render_comparison(comparison))
+
+    out_dir = Path(args.output_dir or DEFAULT_REPORT_DIR)
+    save_json(comparison, out_dir / "latest.json")
+    path = save_markdown(comparison, out_dir / "latest.md")
+    print(f"Report written to {path}")
     return 0
 
 
@@ -95,6 +128,27 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.add_argument("--input", required=True, help="existing v1 dataset")
     migrate.add_argument("--output", default=None, help="destination JSON path")
     migrate.set_defaults(func=_migrate)
+
+    run = sub.add_parser("run", help="score retrieval configurations on the golden set")
+    run.add_argument(
+        "--configs",
+        default="hybrid-pool-only,hybrid-minilm,hybrid-bge",
+        help="comma-separated config names",
+    )
+    run.add_argument("--baseline", default=None, help="config to compare against")
+    run.add_argument("--input", default=None, help="golden dataset path")
+    run.add_argument("--output-dir", default=None)
+    run.add_argument(
+        "--allow-network",
+        action="store_true",
+        help="include configs that call external services (cohere, colbert)",
+    )
+    run.add_argument(
+        "--no-content-grouping",
+        action="store_true",
+        help="score raw chunk ids without grouping duplicated content",
+    )
+    run.set_defaults(func=_run)
 
     inspect = sub.add_parser("inspect", help="summarize a golden set")
     inspect.add_argument("--input", default=None)
