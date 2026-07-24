@@ -66,8 +66,36 @@ uppercased field names.
 | `CHROMA_HOST` / `CHROMA_PORT` | `chroma` / `8000` | Chroma server, used when `RETRIEVER=chroma` |
 | `CHROMA_ENABLED` | `false` | Mirror ingested chunks into Chroma. Must be on for `RETRIEVER=chroma` to see new documents. |
 | `RERANKER_MODEL` | *(unset)* | Enables cross-encoder reranking when set |
+| `COLBERT_URL` | `http://colbert-reranker:8200` | ColBERT reranking sidecar |
+| `COHERE_API_KEY` | *(unset)* | Required only for the `cohere` eval config |
+| `EVAL_OLLAMA_MODEL` / `EVAL_OLLAMA_HOST` | falls back to `OLLAMA_*` | Judge model for Ragas/DeepEval |
 | `PROMPT_SOURCE` | `file` | `file` \| `langfuse` |
 | `LANGFUSE_*` | — | Tracing + prompt versioning |
+
+## Evaluation
+
+Retrieval is measured before generation, so a bad answer can be attributed to the
+right cause: missing context is a retrieval problem, not a generation one.
+
+```bash
+python -m evals.cli generate --per-doc 4 --model mistral:latest  # build a golden set
+python -m evals.cli inspect                                       # summarize it
+python -m evals.cli run --configs hybrid-pool-only,hybrid-minilm,hybrid-bge
+```
+
+- Golden set lives at [evals/datasets/golden.json](evals/datasets/golden.json) and is
+  tracked; `data/` and `uploads/` stay ignored. Items carry `relevant_chunk_ids`,
+  without which IR metrics cannot be computed.
+- Generation rejects questions that lift 3-word phrases from their source chunk.
+  Such questions are trivially found by keyword search, so they hide whether a
+  reranker helps.
+- `hybrid-pool-only` is the control for reranker lift, not `hybrid-baseline`: hybrid
+  normalizes fusion scores over the candidates it fetched, so the two differ even with
+  no reranking.
+- Reports mark a difference inconclusive when the bootstrap interval spans zero. Below
+  ~30 questions nearly everything will be.
+- Configs needing a network service (`cohere`, `colbert`, the query transforms) are
+  skipped unless `--allow-network` is passed.
 
 ## Conventions used in this codebase
 
