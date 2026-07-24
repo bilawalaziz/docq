@@ -181,7 +181,7 @@ AI*
 error.md
 *.pdf
 .env.local
-frontend/
+# frontend/ is tracked; its .env.frontend is covered by the .env* rule above.
 requirements-*
 docker-compose-*
 # Spyder project settings
