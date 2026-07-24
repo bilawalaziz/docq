@@ -56,13 +56,15 @@ uppercased field names.
 | Setting | Default | Purpose |
 |---|---|---|
 | `LLM_PROVIDER` | `ollama` | `ollama` \| `openai` \| `bedrock` |
-| `RETRIEVER` | *(unset)* | `vector` \| `hybrid` — **must be set**, see rough edges below |
+| `RETRIEVER` | *(unset)* | `vector` \| `hybrid` \| `chroma` — **must be set**, see rough edges below |
 | `OLLAMA_HOST` / `OLLAMA_MODEL` | `http://localhost:11434` / `llama3.2:1b` | Local inference |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | — / `gpt-4o-mini` | OpenAI backend |
 | `BEDROCK_MODEL_ID` | `anthropic.claude-sonnet-4-5-20250929-v1:0` | Model for the bedrock backend |
 | `BEDROCK_REGION` | `us-east-1` | AWS region |
 | `BEDROCK_ENDPOINT_URL` | *(unset)* | Set to `http://bedrock-shim:8100` to run the bedrock provider against local Ollama. Leave unset against real AWS so boto3 uses its default credential chain. |
 | `BEDROCK_ACCESS_KEY` / `BEDROCK_SECRET_KEY` | — | Only used when `BEDROCK_ENDPOINT_URL` is set |
+| `CHROMA_HOST` / `CHROMA_PORT` | `chroma` / `8000` | Chroma server, used when `RETRIEVER=chroma` |
+| `CHROMA_ENABLED` | `false` | Mirror ingested chunks into Chroma. Must be on for `RETRIEVER=chroma` to see new documents. |
 | `RERANKER_MODEL` | *(unset)* | Enables cross-encoder reranking when set |
 | `PROMPT_SOURCE` | `file` | `file` \| `langfuse` |
 | `LANGFUSE_*` | — | Tracing + prompt versioning |

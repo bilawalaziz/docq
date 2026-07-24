@@ -18,6 +18,29 @@ services:
     networks:
       - app_net
 
+  # Alternate vector backend (RETRIEVER=chroma). Internal-only, no host port.
+  chroma:
+    image: chromadb/chroma:latest
+    volumes:
+      - chroma_data:/data
+    restart: unless-stopped
+    # The chroma image ships no HTTP client, so the heartbeat is checked over
+    # bash's /dev/tcp rather than curl.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8000 &&
+          printf 'GET /api/v2/heartbeat HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          head -1 <&3 | grep -q '200 OK'
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app_net
+
   redis:
     image: redis:7-alpine
     command: redis-server --requirepass ${REDIS_AUTH:-mystrongpassword}
@@ -188,6 +211,7 @@ services:
 
 volumes:
   hf_cache:
+  chroma_data:
   pgdata:
   clickhouse_data:
   minio_data:

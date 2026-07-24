@@ -7,9 +7,36 @@ from app.services.embeddings import embed_texts
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.logging import get_logger
+from app.config import settings
 from langfuse import observe
 
 logger = get_logger(__name__)
+
+
+def _index_in_chroma(doc, chunk_rows, embeddings) -> None:
+    """Mirror chunks into Chroma. Postgres stays canonical, so failures here
+    must not fail an otherwise successful ingestion."""
+    from app.services.chroma_client import get_collection
+
+    try:
+        get_collection().upsert(
+            ids=[str(c.id) for c in chunk_rows],
+            embeddings=embeddings,
+            documents=[c.text for c in chunk_rows],
+            metadatas=[
+                {
+                    "document_id": str(doc.id),
+                    "chunk_index": c.chunk_index,
+                    "source": doc.filename,
+                }
+                for c in chunk_rows
+            ],
+        )
+        logger.info(
+            "chunks indexed in chroma", document_id=str(doc.id), chunks=len(chunk_rows)
+        )
+    except Exception:
+        logger.exception("chroma indexing failed", document_id=str(doc.id))
 
 
 @celery_app.task(bind=True, max_retries=3)
@@ -56,6 +83,7 @@ def process_document_task(self, doc_id: str):
         embeddings = embed_texts(chunks)
 
         # save chunks with embeddings
+        chunk_rows = []
         for idx, (text, embedding) in enumerate(zip(chunks, embeddings)):
             chunk = DocumentChunk(
                 document_id=doc.id,
@@ -66,9 +94,13 @@ def process_document_task(self, doc_id: str):
                 extra_metadata={"source": doc.filename},
             )
             session.add(chunk)
+            chunk_rows.append(chunk)
 
         doc.status = "ready"
         session.commit()
+
+        if settings.chroma_enabled:
+            _index_in_chroma(doc, chunk_rows, embeddings)
         logger.info(
             "document processed successfully", document_id=doc_id, chunks=len(chunks)
         )

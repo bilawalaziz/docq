@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     retriever: str = None
     reranker_model: str | None = None
     reranker_candidate_multiplier: int = 2
+    ## chroma
+    chroma_host: str = "chroma"
+    chroma_port: int = 8000
+    chroma_timeout: int = 30
+    chroma_enabled: bool = False
     ## prompt
     prompt_source: str = "file"
     prompts_dir: str = "/app/prompts"

@@ -22,6 +22,10 @@ def get_retriever() -> RetrieverProtocol:
             _retriever = VectorRetriever()
         elif retriever_type == "hybrid":
             _retriever = HybridRetriever()
+        elif retriever_type == "chroma":
+            from app.services.retrieval.chroma import ChromaRetriever
+
+            _retriever = ChromaRetriever()
         else:
             raise ValueError(f"Unsupported retriever: {retriever_type}")
     return _retriever
