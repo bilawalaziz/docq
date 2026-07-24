@@ -15,11 +15,19 @@ class Settings(BaseSettings):
     db_url: str = "postgresql+asyncpg://docq:docqpass@db:5432/docq"
     myredis_url: str = "redis://:mystrongpassword@redis:6379/0"
     ## llm
-    llm_provider: str = "ollama"  # "ollama" or "openai"
+    llm_provider: str = "ollama"  # "ollama", "openai" or "bedrock"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:1b"
+    ## bedrock
+    bedrock_model_id: str = "anthropic.claude-sonnet-4-5-20250929-v1:0"
+    bedrock_region: str = "us-east-1"
+    # set to the local shim (e.g. http://bedrock-shim:8100) for development
+    bedrock_endpoint_url: str | None = None
+    bedrock_access_key: str = ""
+    bedrock_secret_key: str = ""
+    bedrock_read_timeout: int = 120
     ## telemetry
     langfuse_enabled: bool = True
     langfuse_public_key: str = ""

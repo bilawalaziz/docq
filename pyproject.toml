@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.18.4",
     "asyncpg>=0.31.0",
+    "boto3>=1.43.55",
     "celery>=5.6.3",
     "fastapi>=0.136.1",
     "langchain>=1.2.18",
@@ -46,5 +47,5 @@ dev = [
 extend-exclude = ["alembic/versions"]
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["tests"]
+pythonpath = [".", "bedrock_shim"]
+testpaths = ["tests", "bedrock_shim/tests"]

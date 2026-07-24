@@ -65,7 +65,6 @@ services:
 
   ollama:
     image: ollama/ollama:latest
-    container_name: ollama
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
     volumes:
@@ -81,6 +80,24 @@ services:
               capabilities: [gpu]
     restart: unless-stopped
     command: serve
+    networks:
+      - app_net
+
+  # Emulates the Bedrock Runtime Converse API on top of local Ollama so the
+  # bedrock provider can be exercised without AWS. Internal-only, no host port.
+  bedrock-shim:
+    build: ./bedrock_shim
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:1b}
+    depends_on:
+      - ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
       - app_net
 

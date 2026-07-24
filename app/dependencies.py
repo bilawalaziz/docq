@@ -46,6 +46,10 @@ def get_llm_provider() -> LLMProvider:
                 api_key=settings.openai_api_key,
                 model=settings.openai_model,
             )
+        elif provider_name == "bedrock":
+            from app.services.llm.bedrock import BedrockProvider
+
+            _llm_provider = BedrockProvider(model_id=settings.bedrock_model_id)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider_name}")
     return _llm_provider
