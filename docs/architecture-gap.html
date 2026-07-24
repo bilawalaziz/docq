@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocQ — Blueprint vs. As-Built</title>
+<style>
+  :root {
+    --blueprint-bg: #17385c;
+    --blueprint-bg-2: #1e4571;
+    --blueprint-line: #a9c9ec;
+    --blueprint-line-dim: #6f95bc;
+    --blueprint-text: #eaf2fb;
+
+    --paper-bg: #f2f4f7;
+    --paper-bg-2: #e7ebf0;
+    --ink: #182430;
+    --ink-dim: #55606b;
+
+    --confirmed: #1f7a52;
+    --confirmed-bg: #e3f2ea;
+    --missing: #b23a2e;
+    --missing-bg: #fbe9e7;
+    --exceeds: #9a6b0c;
+    --exceeds-bg: #fbf1dd;
+
+    --accent: #2a5ea8;
+    --rule: #c7ceD6;
+    --page-bg: #eef1f4;
+    --card-bg: #ffffff;
+    --shadow: 0 1px 2px rgba(20, 30, 45, 0.06), 0 6px 20px rgba(20, 30, 45, 0.08);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page-bg: #0e1520;
+      --card-bg: #141d29;
+      --ink: #dde4ec;
+      --ink-dim: #8b98a7;
+      --rule: #2a3644;
+
+      --paper-bg: #101823;
+      --paper-bg-2: #17212e;
+
+      --blueprint-bg: #0e2743;
+      --blueprint-bg-2: #123256;
+
+      --confirmed: #4bbf8c;
+      --confirmed-bg: #10261d;
+      --missing: #e0776a;
+      --missing-bg: #2d1613;
+      --exceeds: #d9a94a;
+      --exceeds-bg: #2b2210;
+
+      --accent: #78a9e6;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+  }
+  :root[data-theme="dark"] {
+    --page-bg: #0e1520;
+    --card-bg: #141d29;
+    --ink: #dde4ec;
+    --ink-dim: #8b98a7;
+    --rule: #2a3644;
+    --paper-bg: #101823;
+    --paper-bg-2: #17212e;
+    --blueprint-bg: #0e2743;
+    --blueprint-bg-2: #123256;
+    --confirmed: #4bbf8c;
+    --confirmed-bg: #10261d;
+    --missing: #e0776a;
+    --missing-bg: #2d1613;
+    --exceeds: #d9a94a;
+    --exceeds-bg: #2b2210;
+    --accent: #78a9e6;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+  :root[data-theme="light"] {
+    --page-bg: #eef1f4;
+    --card-bg: #ffffff;
+    --ink: #182430;
+    --ink-dim: #55606b;
+    --rule: #c7ced6;
+    --paper-bg: #f2f4f7;
+    --paper-bg-2: #e7ebf0;
+    --blueprint-bg: #17385c;
+    --blueprint-bg-2: #1e4571;
+    --confirmed: #1f7a52;
+    --confirmed-bg: #e3f2ea;
+    --missing: #b23a2e;
+    --missing-bg: #fbe9e7;
+    --exceeds: #9a6b0c;
+    --exceeds-bg: #fbf1dd;
+    --accent: #2a5ea8;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page-bg);
+    color: var(--ink);
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.55;
+    padding: clamp(16px, 4vw, 48px);
+  }
+
+  .mono {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  }
+
+  .sheet {
+    max-width: 1180px;
+    margin: 0 auto;
+  }
+
+  /* ---------- Title block ---------- */
+  .titleblock {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 24px;
+    border-bottom: 3px solid var(--accent);
+    padding-bottom: 18px;
+    margin-bottom: 28px;
+    flex-wrap: wrap;
+  }
+  .titleblock h1 {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: clamp(22px, 3.4vw, 32px);
+    letter-spacing: 0.02em;
+    margin: 0 0 6px;
+    text-wrap: balance;
+  }
+  .titleblock p {
+    margin: 0;
+    color: var(--ink-dim);
+    max-width: 60ch;
+  }
+  .stamp {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    text-align: right;
+    line-height: 1.8;
+    white-space: nowrap;
+  }
+  .stamp b { color: var(--ink); }
+
+  section { margin-bottom: 40px; }
+  h2.section-title {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 13px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h2.section-title::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--rule);
+  }
+
+  /* ---------- Diagram panels ---------- */
+  .panel {
+    border-radius: 10px;
+    padding: 20px clamp(14px, 2.5vw, 26px);
+    box-shadow: var(--shadow);
+    margin-bottom: 16px;
+  }
+  .panel.blueprint {
+    background:
+      linear-gradient(var(--blueprint-bg-2) 1px, transparent 1px) 0 0 / 100% 22px,
+      linear-gradient(90deg, var(--blueprint-bg-2) 1px, transparent 1px) 0 0 / 22px 100%,
+      var(--blueprint-bg);
+    color: var(--blueprint-text);
+  }
+  .panel.asbuilt {
+    background: var(--paper-bg);
+    color: var(--ink);
+    border: 1px solid var(--rule);
+  }
+  .panel-label {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin: 0 0 14px;
+    opacity: 0.85;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .panel-label .tag {
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.12);
+  }
+  .panel.asbuilt .panel-label .tag { background: var(--paper-bg-2); color: var(--ink-dim); }
+
+  .lanes-scroll { overflow-x: auto; }
+  .lanes {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    min-width: 760px;
+  }
+  .lane {
+    flex: 1;
+    min-width: 128px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .lane h3 {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin: 0 0 4px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed var(--blueprint-line-dim);
+    opacity: 0.9;
+  }
+  .panel.asbuilt .lane h3 { border-bottom-color: var(--rule); color: var(--ink-dim); }
+
+  .arrow {
+    align-self: center;
+    flex: 0 0 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--blueprint-line-dim);
+    font-size: 16px;
+    margin-top: 22px;
+  }
+  .panel.asbuilt .arrow { color: var(--rule); }
+
+  .chip {
+    font-size: 12.5px;
+    line-height: 1.35;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--blueprint-line-dim);
+    background: rgba(255,255,255,0.04);
+  }
+  .panel.blueprint .chip { color: var(--blueprint-text); }
+
+  .chip.confirmed {
+    border-color: var(--confirmed);
+    background: var(--confirmed-bg);
+    color: var(--confirmed);
+    font-weight: 600;
+  }
+  .chip.missing {
+    border-style: dashed;
+    border-color: var(--missing);
+    background: var(--missing-bg);
+    color: var(--missing);
+    text-decoration: line-through;
+    text-decoration-color: var(--missing);
+    opacity: 0.9;
+  }
+  .chip.exceeds {
+    border-color: var(--exceeds);
+    background: var(--exceeds-bg);
+    color: var(--exceeds);
+    font-weight: 600;
+  }
+  .chip .file {
+    display: block;
+    margin-top: 3px;
+    font-size: 10.5px;
+    text-decoration: none;
+    opacity: 0.85;
+  }
+
+  .legend {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--ink-dim);
+    margin: 4px 2px 0;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .dot.confirmed { background: var(--confirmed); }
+  .dot.missing { background: var(--missing); }
+  .dot.exceeds { background: var(--exceeds); }
+
+  /* ---------- Ledger table ---------- */
+  .ledger-wrap { overflow-x: auto; border-radius: 10px; box-shadow: var(--shadow); }
+  table.ledger {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--card-bg);
+    font-size: 13.5px;
+    min-width: 700px;
+  }
+  table.ledger th, table.ledger td {
+    text-align: left;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  table.ledger th {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    font-weight: 600;
+  }
+  table.ledger tr:last-child td { border-bottom: none; }
+  .status-pill {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    padding: 3px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .status-pill.missing { background: var(--missing-bg); color: var(--missing); }
+  .status-pill.exceeds { background: var(--exceeds-bg); color: var(--exceeds); }
+  .status-pill.confirmed { background: var(--confirmed-bg); color: var(--confirmed); }
+
+  /* ---------- Roadmap ---------- */
+  .roadmap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .roadmap-item {
+    background: var(--card-bg);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: 40px 1fr auto;
+    gap: 14px;
+    align-items: start;
+    box-shadow: var(--shadow);
+  }
+  .roadmap-item .num {
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+  .roadmap-item h4 { margin: 0 0 4px; font-size: 14.5px; }
+  .roadmap-item p { margin: 0; color: var(--ink-dim); font-size: 13px; }
+  .roadmap-item .files { margin-top: 6px; font-size: 12px; }
+  .effort {
+    align-self: center;
+    font-family: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 4px 9px;
+    border-radius: 6px;
+    white-space: nowrap;
+    height: fit-content;
+  }
+  .effort.low { background: var(--confirmed-bg); color: var(--confirmed); }
+  .effort.med { background: var(--exceeds-bg); color: var(--exceeds); }
+  .effort.high { background: var(--missing-bg); color: var(--missing); }
+
+  footer {
+    margin-top: 44px;
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+    color: var(--ink-dim);
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  footer .mono { color: var(--ink-dim); }
+
+  a { color: var(--accent); }
+
+  @media (max-width: 640px) {
+    .roadmap-item { grid-template-columns: 28px 1fr; }
+    .roadmap-item .effort { grid-column: 2; justify-self: start; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <div class="titleblock">
+    <div>
+      <h1>DocQ — Blueprint vs. As-Built</h1>
+      <p>Comparing the architecture published on the portfolio site against what's actually implemented in the <span class="mono">docq</span> repository.</p>
+    </div>
+    <div class="stamp">
+      SHEET <b>01/01</b><br>
+      SOURCE <b>portfolio.bilawalaziz.workers.dev/projects/docq</b><br>
+      VERIFIED <b>2026-07-24</b>
+    </div>
+  </div>
+
+  <section>
+    <h2 class="section-title">Elevation drawings</h2>
+
+    <div class="panel blueprint">
+      <p class="panel-label">Blueprint <span class="tag">as described on portfolio page</span></p>
+      <div class="lanes-scroll">
+        <div class="lanes">
+          <div class="lane">
+            <h3>Client</h3>
+            <div class="chip">User</div>
+            <div class="chip">Streamlit UI<span class="file">admin panel · top-k slider</span></div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>Ingestion</h3>
+            <div class="chip">PDF documents</div>
+            <div class="chip">Celery workers</div>
+            <div class="chip">Embedding model</div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>Retrieval</h3>
+            <div class="chip">Hybrid search</div>
+            <div class="chip">pgvector</div>
+            <div class="chip">ChromaDB</div>
+            <div class="chip">Cross-encoder reranker</div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>LLM layer</h3>
+            <div class="chip">NeMo Guardrails</div>
+            <div class="chip">LangChain / Pydantic&nbsp;AI</div>
+            <div class="chip">Ollama</div>
+            <div class="chip">OpenAI</div>
+            <div class="chip">AWS Bedrock</div>
+            <div class="chip">FastMCP tools</div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>Observability</h3>
+            <div class="chip">Langfuse</div>
+            <div class="chip">Ragas / DeepEval</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel asbuilt">
+      <p class="panel-label">As-built <span class="tag">verified against source, 2026-07-24</span></p>
+      <div class="lanes-scroll">
+        <div class="lanes">
+          <div class="lane">
+            <h3>Client</h3>
+            <div class="chip confirmed">User</div>
+            <div class="chip confirmed">Streamlit UI<span class="file mono">frontend/app.py — admin panel + top-k slider</span></div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>Ingestion</h3>
+            <div class="chip confirmed">PDF upload + SHA-256 dedup<span class="file mono">services/document.py</span></div>
+            <div class="chip confirmed">Celery worker<span class="file mono">celery_app.py</span></div>
+            <div class="chip confirmed">Embedding model<span class="file mono">services/embeddings.py</span></div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>Retrieval</h3>
+            <div class="chip confirmed">Hybrid search (vector + BM25)<span class="file mono">retrieval/hybrid.py</span></div>
+            <div class="chip confirmed">pgvector<span class="file mono">pgvector/pgvector:pg16</span></div>
+            <div class="chip missing">ChromaDB</div>
+            <div class="chip confirmed">Cross-encoder reranker (optional)<span class="file mono">services/reranker.py</span></div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>LLM layer</h3>
+            <div class="chip missing">NeMo Guardrails</div>
+            <div class="chip confirmed">LangChain (plain, not Pydantic AI)<span class="file mono">llm/base.py</span></div>
+            <div class="chip missing">Pydantic AI</div>
+            <div class="chip confirmed">Ollama<span class="file mono">llm/ollama.py</span></div>
+            <div class="chip confirmed">OpenAI<span class="file mono">llm/openai.py</span></div>
+            <div class="chip missing">AWS Bedrock</div>
+            <div class="chip missing">FastMCP tools</div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="lane">
+            <h3>Observability</h3>
+            <div class="chip exceeds">Langfuse — deeper than diagram<span class="file mono">prompt_manager.py, observability.py</span></div>
+            <div class="chip confirmed">Ragas<span class="file mono">qa/scoring_service.py</span></div>
+            <div class="chip missing">DeepEval</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="legend">
+      <span><i class="dot confirmed"></i>confirmed in code</span>
+      <span><i class="dot missing"></i>described, not implemented</span>
+      <span><i class="dot exceeds"></i>more developed than described</span>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="section-title">Redline ledger</h2>
+    <div class="ledger-wrap">
+      <table class="ledger">
+        <thead>
+          <tr><th>Component</th><th>Layer</th><th>Described as</th><th>Actual state</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>ChromaDB</td><td>Retrieval</td>
+            <td>Second vector-store backend alongside pgvector</td>
+            <td>No dependency, import, or module anywhere in the repo</td>
+            <td><span class="status-pill missing">Missing</span></td>
+          </tr>
+          <tr>
+            <td>NeMo Guardrails</td><td>LLM</td>
+            <td>Input/output safety layer wrapping the LLM</td>
+            <td>No guardrails config or call site of any kind</td>
+            <td><span class="status-pill missing">Missing</span></td>
+          </tr>
+          <tr>
+            <td>Pydantic AI</td><td>LLM</td>
+            <td>Agent framework for model-agnostic abstraction</td>
+            <td>Abstraction exists (<span class="mono">LLMProvider</span> ABC) but is hand-rolled; only plain Pydantic (<span class="mono">BaseModel</span>/<span class="mono">BaseSettings</span>) is used</td>
+            <td><span class="status-pill missing">Missing</span></td>
+          </tr>
+          <tr>
+            <td>AWS Bedrock</td><td>LLM</td>
+            <td>Third model provider alongside Ollama and OpenAI</td>
+            <td><span class="mono">llm_provider</span> setting only accepts <span class="mono">"ollama"</span> or <span class="mono">"openai"</span></td>
+            <td><span class="status-pill missing">Missing</span></td>
+          </tr>
+          <tr>
+            <td>FastMCP</td><td>LLM</td>
+            <td>Q&amp;A exposed as MCP tools</td>
+            <td>No MCP server or tool registration anywhere</td>
+            <td><span class="status-pill missing">Missing</span></td>
+          </tr>
+          <tr>
+            <td>DeepEval</td><td>Observability</td>
+            <td>LLM-as-judge metrics alongside Ragas</td>
+            <td>Only Ragas (Faithfulness, AnswerRelevancy) is wired up</td>
+            <td><span class="status-pill missing">Missing</span></td>
+          </tr>
+          <tr>
+            <td>Langfuse prompt management</td><td>Observability</td>
+            <td>Tracing + prompt versions</td>
+            <td>Dual-source loader (file/Langfuse), TTL cache, HMAC-signed templates — more built out than the one-line diagram entry suggests</td>
+            <td><span class="status-pill exceeds">Exceeds</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="section-title">Build sequence — closing the six gaps</h2>
+    <p style="color:var(--ink-dim); margin-top:-6px; margin-bottom:16px; max-width:70ch;">
+      Ordered cheapest / lowest-risk first, architectural change last — not by layer position in the diagram.
+    </p>
+    <div class="roadmap-list">
+
+      <div class="roadmap-item">
+        <div class="num">1</div>
+        <div>
+          <h4>AWS Bedrock provider</h4>
+          <p>New <span class="mono">LLMProvider</span> implementation, same shape as the existing OpenAI one. One new branch in the provider factory. Mechanical, low risk.</p>
+          <div class="files mono" style="color:var(--ink-dim);">+ services/llm/bedrock.py · dependencies.py:get_llm_provider · dep: boto3</div>
+        </div>
+        <div class="effort low">Low</div>
+      </div>
+
+      <div class="roadmap-item">
+        <div class="num">2</div>
+        <div>
+          <h4>ChromaDB retriever</h4>
+          <p>New retriever implementing the existing <span class="mono">RetrieverProtocol</span>, mirroring the current vector-only retriever. Needs a decision on persistence path / container.</p>
+          <div class="files mono" style="color:var(--ink-dim);">+ services/retrieval/chroma.py · dependencies.py:get_retriever · dep: chromadb</div>
+        </div>
+        <div class="effort med">Medium</div>
+      </div>
+
+      <div class="roadmap-item">
+        <div class="num">3</div>
+        <div>
+          <h4>DeepEval scoring</h4>
+          <p>Extend the scoring service with DeepEval metrics next to Ragas. Needs a call on whether it runs in the same pass or as an alternate evaluator.</p>
+          <div class="files mono" style="color:var(--ink-dim);">~ services/qa/scoring_service.py · dep: deepeval</div>
+        </div>
+        <div class="effort med">Medium</div>
+      </div>
+
+      <div class="roadmap-item">
+        <div class="num">4</div>
+        <div>
+          <h4>FastMCP tool exposure</h4>
+          <p>Wrap <span class="mono">QAService.answer_question</span> as an MCP tool. Open question: in-process with FastAPI, or a separate service/port.</p>
+          <div class="files mono" style="color:var(--ink-dim);">+ app/mcp/ · dep: fastmcp</div>
+        </div>
+        <div class="effort med">Medium</div>
+      </div>
+
+      <div class="roadmap-item">
+        <div class="num">5</div>
+        <div>
+          <h4>NeMo Guardrails</h4>
+          <p>Sits in front of <span class="mono">QAService</span> for input checks and wraps <span class="mono">_call_llm</span> output for output checks. Needs Colang rail config and a latency/blocking-behavior decision.</p>
+          <div class="files mono" style="color:var(--ink-dim);">~ services/qa/qa_service.py · dep: nemoguardrails</div>
+        </div>
+        <div class="effort high">High</div>
+      </div>
+
+      <div class="roadmap-item">
+        <div class="num">6</div>
+        <div>
+          <h4>Pydantic AI migration</h4>
+          <p>Re-shapes <span class="mono">LLMProvider</span>/<span class="mono">QAService</span> around <span class="mono">pydantic-ai</span> Agents instead of the current hand-rolled abstraction. A design change, not an addition — sequence last and scope separately before touching working code.</p>
+          <div class="files mono" style="color:var(--ink-dim);">~ services/llm/* · services/qa/qa_service.py</div>
+        </div>
+        <div class="effort high">Highest</div>
+      </div>
+
+    </div>
+  </section>
+
+  <footer>
+    <span>Analysis of <span class="mono">docq</span> repo, main branch — no application code changed in this pass.</span>
+    <span class="mono">CLAUDE.md · AGENTS.md written alongside this sheet</span>
+  </footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,110 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and any agent) working in this repository.
+
+## Project overview
+
+DocQ is a local-first document Q&A (RAG) platform: users upload PDFs, the system chunks
+and embeds them, and answers questions against the retrieved context using a pluggable
+LLM backend. It's designed so private documents never have to leave the local/self-hosted
+stack.
+
+## Architecture map
+
+Services are defined in [docker-compose.yml](docker-compose.yml):
+
+| Service | Role | Entry point |
+|---|---|---|
+| `api` | FastAPI app: upload, query, prompt-admin endpoints | [app/main.py](app/main.py) |
+| `worker` | Celery worker: PDF parsing, chunking, embedding | [app/celery_app.py](app/celery_app.py), [app/services/processing.py](app/services/processing.py) |
+| `db` | Postgres + pgvector, stores documents/chunks/embeddings | [app/db/models.py](app/db/models.py) |
+| `redis` | Celery broker/result backend | — |
+| `ollama` | Local LLM inference | [app/services/llm/ollama.py](app/services/llm/ollama.py) |
+| `clickhouse`, `minio`, `langfuse-web`, `langfuse-worker` | Self-hosted Langfuse (tracing + prompt versioning) | [app/core/observability.py](app/core/observability.py) |
+| `streamlit` | Chat UI + prompt admin panel + top-k slider | [frontend/app.py](frontend/app.py) |
+
+Request flow: Streamlit → `POST /query` ([app/api/query.py](app/api/query.py)) →
+`QAService.answer_question` ([app/services/qa/qa_service.py](app/services/qa/qa_service.py))
+→ `HybridRetriever` (pgvector cosine search + BM25, fused, optional cross-encoder rerank —
+[app/services/retrieval/hybrid.py](app/services/retrieval/hybrid.py)) → prompt built via
+`PromptManager` → `LLMProvider.generate` → answer + sources returned, traced end-to-end in
+Langfuse.
+
+Ingestion flow: `POST /documents/upload` ([app/api/documents.py](app/api/documents.py)) →
+SHA-256 dedup check ([app/services/document.py](app/services/document.py)) → Celery task →
+chunk + embed → pgvector.
+
+## Dev workflow
+
+- Env files — each has a distinct purpose, don't merge or guess between them:
+  - `.env` — used by `api`/`worker` containers (`env_file` in docker-compose).
+  - `.env.frontend` — used by the `streamlit` container only.
+  - `.env.dev`, `.env.local` — local overrides for running outside Docker; not read by compose.
+  - `.env.example` — template/reference only, never contains real secrets.
+- Run stack: `docker compose up` (add `-d` to detach). Bring up only infra for local dev:
+  `docker compose up -d db redis ollama`.
+- Tests: `pytest` (currently just [tests/test_health.py](tests/test_health.py) — thin coverage,
+  don't assume behavior is tested elsewhere unless you check).
+- Lint: `ruff check .`
+
+## Configuration
+
+`.env*` files are gitignored (including `.env.example`), so settings are documented here.
+All are read by `Settings` in [app/config.py](app/config.py); env var names are the
+uppercased field names.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `ollama` | `ollama` \| `openai` \| `bedrock` |
+| `RETRIEVER` | *(unset)* | `vector` \| `hybrid` — **must be set**, see rough edges below |
+| `OLLAMA_HOST` / `OLLAMA_MODEL` | `http://localhost:11434` / `llama3.2:1b` | Local inference |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | — / `gpt-4o-mini` | OpenAI backend |
+| `BEDROCK_MODEL_ID` | `anthropic.claude-sonnet-4-5-20250929-v1:0` | Model for the bedrock backend |
+| `BEDROCK_REGION` | `us-east-1` | AWS region |
+| `BEDROCK_ENDPOINT_URL` | *(unset)* | Set to `http://bedrock-shim:8100` to run the bedrock provider against local Ollama. Leave unset against real AWS so boto3 uses its default credential chain. |
+| `BEDROCK_ACCESS_KEY` / `BEDROCK_SECRET_KEY` | — | Only used when `BEDROCK_ENDPOINT_URL` is set |
+| `RERANKER_MODEL` | *(unset)* | Enables cross-encoder reranking when set |
+| `PROMPT_SOURCE` | `file` | `file` \| `langfuse` |
+| `LANGFUSE_*` | — | Tracing + prompt versioning |
+
+## Conventions used in this codebase
+
+- **Logging**: always via `app.core.logging.get_logger(__name__)` (structlog), not bare
+  `print`/`logging.getLogger`.
+- **Tracing**: LLM- and retrieval-facing methods are wrapped with Langfuse's `@observe`
+  decorator; LLM calls specifically use `langfuse.start_as_current_observation(as_type="generation", ...)`
+  so token usage/cost show up in Langfuse (see `QAService._call_llm`). Follow this shape for
+  any new LLM-calling code rather than inventing a new tracing pattern.
+- **Prompts**: YAML files in [app/prompts/](app/prompts/) with `name`/`version`/`description`/`prompt`
+  keys, loaded through `PromptManager` ([app/services/qa/prompt_manager.py](app/services/qa/prompt_manager.py)),
+  which supports dual-source loading (local file vs. Langfuse-hosted, chosen by
+  `settings.prompt_source`) plus HMAC-signed caching. Don't bypass this to load prompts ad hoc.
+- **Pluggable backends**: retriever and LLM provider are selected via factory functions in
+  [app/dependencies.py](app/dependencies.py) keyed off `settings.retriever` / `settings.llm_provider`.
+  New retrievers implement `RetrieverProtocol` ([app/services/retrieval/base.py](app/services/retrieval/base.py));
+  new LLM backends implement `LLMProvider` ([app/services/llm/base.py](app/services/llm/base.py)).
+  Add new backends as a new module + a new branch in the relevant `get_*` factory — don't
+  restructure the factory pattern itself without discussing it first.
+
+## Known rough edges (flag, don't silently "fix" unless asked)
+
+- `settings.retriever` defaults to `None` ([app/config.py](app/config.py)) but
+  `app/dependencies.py` calls `.lower()` on it unconditionally — will raise `AttributeError`
+  unless `RETRIEVER` is set in the active env file.
+- `app/services/qa/prompt_service.py` and `qa_service.py` both wrap `PromptManager`
+  independently; `app/services/qa/service_old.py` (305 lines) looks like dead code left over
+  from a prior version.
+- `app/main.py`'s request-id middleware calls `call_next(req)` without `await` — likely a bug,
+  not an intentional pattern.
+- The project's portfolio page describes a superset architecture (ChromaDB, DeepEval, NeMo
+  Guardrails, FastMCP, AWS Bedrock, Pydantic AI) that is **not yet implemented** in this repo.
+  Don't assume any of those exist — grep before referencing or building on top of them.
+
+## Rules
+
+- Never touch `.venv/`, `hf_cache/`, or `uploads/` — these are local caches/runtime data, not
+  source.
+- Never print, log, or commit the contents of any `.env*` file.
+- Treat `pgdata`, `clickhouse_data`, and `minio_data` Docker volumes as production-like data —
+  destructive operations (`docker compose down -v`, manual `DROP`/`TRUNCATE`) require explicit
+  user confirmation first.
