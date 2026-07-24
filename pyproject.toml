@@ -38,6 +38,12 @@ dependencies = [
     "uvicorn>=0.46.0",
 ]
 
+[project.optional-dependencies]
+# Network-backed rerankers, only needed to run those eval configurations.
+eval = [
+    "cohere>=5.13.0",
+]
+
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",
