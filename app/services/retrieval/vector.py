@@ -61,7 +61,7 @@ class VectorRetriever:
             }
 
             if filter_doc_ids:
-                where_clause = "WHERE doc_id = ANY(:filter_doc_ids)"
+                where_clause = "WHERE document_id = ANY(:filter_doc_ids)"
                 params["filter_doc_ids"] = filter_doc_ids
 
             sql = sql_text(f"""
