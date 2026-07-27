@@ -71,6 +71,9 @@ uppercased field names.
 | `EVAL_OLLAMA_MODEL` / `EVAL_OLLAMA_HOST` | falls back to `OLLAMA_*` | Judge model for Ragas/DeepEval |
 | `PROMPT_SOURCE` | `file` | `file` \| `langfuse` |
 | `LANGFUSE_*` | — | Tracing + prompt versioning |
+| `GUARDRAILS_ENABLED` | `true` | Turns all three guards off together: input, retrieved context, output |
+| `MAX_QUERY_CHARS` | `2000` | Input guard length cap |
+| `LLM_INPUT_PRICE_PER_MTOK` / `LLM_OUTPUT_PRICE_PER_MTOK` | `0` / `0` | Per **million** tokens. Only used for hosted providers; left at 0 a hosted model reports cost as unknown rather than as zero. |
 
 ## Evaluation
 
