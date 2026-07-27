@@ -56,6 +56,17 @@ async def _run(args) -> int:
     from evals.report import DEFAULT_REPORT_DIR, render_comparison, save_json, save_markdown
     from evals.runner import run_configs
 
+    if args.track:
+        # Checked before retrieval starts rather than after, so a missing extra
+        # does not surface at the end of a run that took minutes.
+        from evals.tracking import ensure_available
+
+        try:
+            ensure_available()
+        except ImportError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+
     configs = resolve([c.strip() for c in args.configs.split(",") if c.strip()])
     skipped = [c.name for c in configs if c.requires_network and not args.allow_network]
     if skipped:
@@ -79,6 +90,22 @@ async def _run(args) -> int:
     save_json(comparison, out_dir / "latest.json")
     path = save_markdown(comparison, out_dir / "latest.md")
     print(f"Report written to {path}")
+
+    # After the reports are on disk: those are the authoritative output, and
+    # tracking is not allowed to cost them.
+    if args.track:
+        from evals.tracking import log_comparison
+
+        run_id = log_comparison(
+            comparison,
+            configs,
+            experiment=args.experiment,
+            tracking_uri=args.tracking_uri,
+        )
+        if run_id:
+            print(f"Logged to MLflow experiment {args.experiment!r} as run {run_id}")
+        else:
+            print("MLflow tracking failed; see the log. Reports above are unaffected.")
     return 0
 
 
@@ -110,6 +137,8 @@ async def _inspect(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from evals.tracking import DEFAULT_EXPERIMENT, DEFAULT_TRACKING_URI
+
     parser = argparse.ArgumentParser(prog="evals", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -147,6 +176,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-content-grouping",
         action="store_true",
         help="score raw chunk ids without grouping duplicated content",
+    )
+    run.add_argument(
+        "--track",
+        action="store_true",
+        help="log the comparison to MLflow (needs the 'tracking' extra)",
+    )
+    run.add_argument(
+        "--experiment",
+        default=DEFAULT_EXPERIMENT,
+        help="MLflow experiment name",
+    )
+    run.add_argument(
+        "--tracking-uri",
+        default=None,
+        help=f"MLflow tracking URI; defaults to $MLFLOW_TRACKING_URI or {DEFAULT_TRACKING_URI}",
     )
     run.set_defaults(func=_run)
 
