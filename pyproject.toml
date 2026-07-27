@@ -43,6 +43,11 @@ dependencies = [
 eval = [
     "cohere>=5.13.0",
 ]
+# The MCP server is a separate process that talks to the API over HTTP, so the
+# api and worker images do not need this installed.
+mcp = [
+    "mcp>=1.2.0",
+]
 
 [dependency-groups]
 dev = [
