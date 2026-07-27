@@ -28,6 +28,8 @@ Upload a PDF in the sidebar, wait for it to finish processing, then ask a questi
 ```text
 question
    ↓
+input guard               length, injection, PII redaction — before embedding
+   ↓
 hybrid retrieval          pgvector cosine + BM25, min-max fused
    ↓
 cross-encoder rerank      optional, reorders the candidate pool
@@ -36,8 +38,15 @@ prompt assembly           versioned YAML, local file or Langfuse
    ↓
 LLM                       Ollama, OpenAI or Bedrock
    ↓
+output guard              PII, prompt leak — the corpus is the likely PII source
+   ↓
 answer + cited sources    traced end to end in Langfuse
 ```
+
+Both guards run locally, with no call to a moderation API: shipping the text of a
+private document elsewhere to have it checked would defeat the point. The input
+guard redacts rather than blocks for PII, because someone pasting an email address
+into a question is asking a legitimate question badly, not attacking the system.
 
 Ingestion runs separately on a Celery worker: PDF → SHA-256 dedup → chunk → embed
 → pgvector (and Chroma, if enabled).
@@ -66,6 +75,54 @@ everything — runs unchanged in development; only the endpoint differs.
 the app needs `>=5.4.1` for its embedding model and cross-encoder. Rather than
 downgrade the core retrieval path, ColBERT runs as a sidecar with its own pinned
 dependencies and is called over HTTP.
+
+## MCP server
+
+`mcp_server/` exposes the corpus to any MCP client — Claude Desktop, Claude Code,
+or an agent framework — as four tools:
+
+| Tool | |
+|---|---|
+| `list_documents` | ids, filenames and ingestion status, for scoping a query |
+| `search_documents` | retrieved passages, no generation |
+| `ask_documents` | DocQ's own answer, with citations |
+| `describe_retrieval_config` | which retriever, reranker and model served the request |
+
+The split between the middle two is the point. An MCP client is itself a model, so
+having DocQ generate prose for it to summarise costs a second generation and throws
+away the evidence. `search_documents` is the recommended tool and returns full chunk
+text rather than the 300-character preview the answer path returns; `ask_documents`
+exists for when DocQ's own prompt, model and guardrails should produce the answer.
+
+Both go through the same input guard as the HTTP API, so an MCP client cannot use
+the retrieval path to route around it.
+
+The server talks to the API over HTTP rather than importing `app`. A client spawns
+it on demand, and importing the application would pull torch, sentence-transformers,
+chromadb and a database connection into a process whose job is to forward a
+question.
+
+```bash
+uv sync --extra mcp
+DOCQ_API_URL=http://localhost:8000 uv run python -m mcp_server.server
+```
+
+For Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "docq": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/docq", "python", "-m", "mcp_server.server"],
+      "env": { "DOCQ_API_URL": "http://localhost:8000" }
+    }
+  }
+}
+```
+
+`DOCQ_TIMEOUT` defaults to 120s because generation against a local model is slow;
+`DOCQ_MCP_TRANSPORT` accepts `stdio` (default), `sse` or `streamable-http`.
 
 ## Evaluation
 
@@ -145,6 +202,8 @@ Running scripts from the host rather than inside a container needs
 | `app/api/` | FastAPI routes |
 | `app/services/retrieval/` | Retrievers, reranking, query transforms |
 | `app/services/qa/` | Prompt management and the QA service |
+| `app/services/guardrails/` | Input and output guards |
+| `mcp_server/` | MCP server over the corpus |
 | `evals/` | Retrieval metrics, golden set, A/B harness |
 | `scripts/` | Answer-quality evaluation and trace scoring |
 | `bedrock_shim/`, `colbert_reranker/` | Sidecar services |
