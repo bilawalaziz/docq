@@ -160,6 +160,33 @@ Three decisions that make these numbers mean something:
   marked inconclusive when the interval spans zero. Below ~30 questions almost
   everything is.
 
+### Tracking runs
+
+Every comparison can be logged to MLflow, so a change in retrieval is a diff
+between two runs rather than a number someone remembers.
+
+```bash
+uv sync --extra tracking
+python -m evals.cli run --configs hybrid-pool-only,hybrid-bge --track
+uvx mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+
+One parent run per comparison holds the markdown report; one nested run per
+configuration holds its params, metrics and per-query outcomes. Three details
+that matter more than the wiring:
+
+- **The interval is logged next to the delta.** A tracking UI sorted on mean
+  delta will happily rank noise first, so `delta_recall_at_5_conclusive` is 0
+  whenever the 95% interval spans zero — the same caveat the report prints.
+- **`recall@5` is logged as `recall_at_5`.** MLflow rejects `@` in metric
+  names, which would otherwise fail the whole log call rather than one metric.
+- **Tracking cannot break an evaluation.** It runs after the reports are on
+  disk, and an unreachable backend is warned about, not raised.
+
+The local default is `sqlite:///mlflow.db`, because MLflow 3 put the `./mlruns`
+file store into maintenance mode and now refuses it. Set `MLFLOW_TRACKING_URI`
+or pass `--tracking-uri` to log to a server instead.
+
 ### Golden set generation
 
 Questions are generated from the ingested corpus and gated on quality, because a
