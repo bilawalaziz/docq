@@ -184,6 +184,37 @@ python scripts/score_traces.py --limit 20  # score real traces from Langfuse
 
 Both judges run against local Ollama rather than a hosted API.
 
+### Against the reference answer
+
+The same run also scores each answer against the reference answer in the golden
+set — a third category beside retrieval ranking and LLM-as-judge, and the only
+one with no model deciding the verdict:
+
+| | |
+|---|---|
+| ROUGE-1 / ROUGE-2 | clipped n-gram overlap; repeating a word cannot score twice |
+| ROUGE-L | longest common subsequence, so a reordered clause is penalised less than a changed fact |
+| BERTScore | greedy cosine matching between contextual token embeddings |
+
+Both are implemented in `evals/text_metrics.py` rather than imported. ROUGE is
+n-gram and LCS counting; BERTScore runs against the MiniLM encoder the project
+already loads, which keeps evaluation on the machine and avoids pulling a
+second encoder whose only job would be scoring.
+
+Two things to know before reading the numbers:
+
+- **BERTScore's absolute value is not comparable to published figures.** Those
+  use roberta-large rescaled against a baseline of random pairs; this uses
+  MiniLM with no rescaling, and the range an encoder produces is a property of
+  that encoder. It is a between-run comparison, not a grade.
+- **Questions with no reference answer are skipped, not scored zero**, and the
+  report says how many of them there were. This is the same NaN convention the
+  retrieval metrics use.
+
+ROUGE-2 is the cheap check and BERTScore is the one that earns its cost: a
+correct answer worded differently from the reference shares almost no bigrams
+with it, and only the embedding-based score notices it was right anyway.
+
 ## Development
 
 ```bash
