@@ -1,11 +1,34 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
-from app.services.document import upload_document, get_doc_status
-from app.db.session import AsyncSessionLocal
+from sqlalchemy import select
+
 from app.db.models import Document
+from app.db.session import AsyncSessionLocal
+from app.services.document import upload_document, get_doc_status
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 PDF_MAGIC = b"%PDF"
+
+
+@router.get("")
+async def list_documents():
+    """List uploaded documents so a client can scope a query to a subset."""
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(Document).order_by(Document.created_at.desc())
+        )
+        documents = result.scalars().all()
+
+    return [
+        {
+            "id": str(doc.id),
+            "filename": doc.filename,
+            "status": doc.status,
+            "created_at": doc.created_at.isoformat() if doc.created_at else None,
+            "error_message": doc.error_message,
+        }
+        for doc in documents
+    ]
 
 
 @router.post("/upload", status_code=202)

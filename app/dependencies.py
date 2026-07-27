@@ -3,6 +3,7 @@ from langfuse import get_client
 from app.config import settings
 from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
+from app.services.guardrails import build_input_guard, build_output_guard
 from app.services.qa.prompt_manager import PromptManager
 from app.services.qa.prompt_service import PromptService
 from app.services.qa.qa_service import QAService
@@ -22,6 +23,10 @@ def get_retriever() -> RetrieverProtocol:
             _retriever = VectorRetriever()
         elif retriever_type == "hybrid":
             _retriever = HybridRetriever()
+        elif retriever_type == "chroma":
+            from app.services.retrieval.chroma import ChromaRetriever
+
+            _retriever = ChromaRetriever()
         else:
             raise ValueError(f"Unsupported retriever: {retriever_type}")
     return _retriever
@@ -46,6 +51,10 @@ def get_llm_provider() -> LLMProvider:
                 api_key=settings.openai_api_key,
                 model=settings.openai_model,
             )
+        elif provider_name == "bedrock":
+            from app.services.llm.bedrock import BedrockProvider
+
+            _llm_provider = BedrockProvider(model_id=settings.bedrock_model_id)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider_name}")
     return _llm_provider
@@ -76,6 +85,12 @@ def get_qa_service() -> QAService:
             retriever=get_retriever(),
             prompt_manager=get_prompt_manager(),
             llm_provider=get_llm_provider(),
+            input_guard=(
+                build_input_guard(settings.max_query_chars)
+                if settings.guardrails_enabled
+                else None
+            ),
+            output_guard=build_output_guard() if settings.guardrails_enabled else None,
         )
     return _qa_service
 

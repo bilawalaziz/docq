@@ -1,0 +1,5 @@
+fastapi
+uvicorn
+# pylate pins sentence-transformers==5.3.0, which is why this service is
+# isolated from the main application environment.
+pylate==1.6.0

@@ -6,7 +6,7 @@ from app.api.schemas.query import QueryRequest, QueryResponse
 from app.services.qa import QAService
 from app.core.logging import get_logger
 from app.dependencies import get_qa_service
-from langfuse import get_client, Langfuse, propagate_attributes
+from langfuse import get_client, propagate_attributes
 
 
 router = APIRouter(prefix="/query", tags=["Q&A"])
