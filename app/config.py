@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     ## so pydantic-settings dropped them and the evaluators used hardcoded values)
     eval_ollama_model: str = ""
     eval_ollama_host: str = ""
+    ## guardrails
+    guardrails_enabled: bool = True
+    max_query_chars: int = 2000
+
     ## prompt
     prompt_source: str = "file"
     prompts_dir: str = "/app/prompts"

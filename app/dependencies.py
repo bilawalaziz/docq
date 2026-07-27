@@ -3,6 +3,7 @@ from langfuse import get_client
 from app.config import settings
 from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
+from app.services.guardrails import build_input_guard, build_output_guard
 from app.services.qa.prompt_manager import PromptManager
 from app.services.qa.prompt_service import PromptService
 from app.services.qa.qa_service import QAService
@@ -84,6 +85,12 @@ def get_qa_service() -> QAService:
             retriever=get_retriever(),
             prompt_manager=get_prompt_manager(),
             llm_provider=get_llm_provider(),
+            input_guard=(
+                build_input_guard(settings.max_query_chars)
+                if settings.guardrails_enabled
+                else None
+            ),
+            output_guard=build_output_guard() if settings.guardrails_enabled else None,
         )
     return _qa_service
 
