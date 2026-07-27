@@ -9,8 +9,11 @@ from app.services.text_utils import clean_text
 from app.core.logging import get_logger
 
 from app.services.guardrails.base import Guard
+from app.services.guardrails.context_guards import fence
 from app.services.llm.base import LLMProvider
+from app.services.llm.pricing import estimate_cost
 from app.services.qa.prompt_manager import PromptManager, PromptNotFound
+from app.services.qa.stats import Stopwatch, summarize_retrieval
 
 logger = get_logger(__name__)
 
@@ -23,12 +26,20 @@ class QAService:
         llm_provider: LLMProvider,
         input_guard: Guard | None = None,
         output_guard: Guard | None = None,
+        context_guard: Guard | None = None,
+        provider_name: str = "",
+        input_price_per_mtok: float = 0.0,
+        output_price_per_mtok: float = 0.0,
     ):
         self.retriever = retriever
         self.prompt_manager = prompt_manager
         self.llm_provider = llm_provider
         self.input_guard = input_guard
         self.output_guard = output_guard
+        self.context_guard = context_guard
+        self.provider_name = provider_name
+        self.input_price_per_mtok = input_price_per_mtok
+        self.output_price_per_mtok = output_price_per_mtok
 
     @observe
     async def answer_question(
@@ -39,11 +50,16 @@ class QAService:
         trace_id: str = None,
     ) -> dict:
         start = time.time()
+        watch = Stopwatch()
+        guard_violations = {"input": [], "context": [], "output": []}
 
         # Screen the question before it becomes an embedding, a prompt and a
         # trace. Redactions apply to everything downstream.
         if self.input_guard is not None:
+            stage = time.time()
             guarded = self.input_guard.check(query)
+            watch.record("input_guard", stage, time.time())
+            guard_violations["input"] = guarded.violations
             if guarded.violations:
                 logger.warning(
                     "input guard triggered",
@@ -60,29 +76,38 @@ class QAService:
                     "processing_time_ms": (time.time() - start) * 1000,
                     "blocked": True,
                     "violations": guarded.violations,
+                    "stats": self._stats(watch, start, [], {}, guard_violations),
                 }
             query = guarded.text
 
         # Retrieve
+        stage = time.time()
         results = await self.retriever.retrieve(
             query, top_k=top_k, filter_doc_ids=document_ids
         )
-        logger.info(
-            f"DEBUG results type: {type(results)}, len: {len(results) if results else 0}, bool: {bool(results)}"
-        )
+        watch.record("retrieval", stage, time.time())
         if not results:
-            elapsed = (time.time() - start) * 1000
             return {
                 "answer": "No relevant documents found.",
                 "sources": [],
-                "processing_time_ms": elapsed,
+                "processing_time_ms": (time.time() - start) * 1000,
+                "stats": self._stats(watch, start, [], {}, guard_violations),
             }
 
-        # Build context
-        context = self._build_context(results)
+        # Build context, screening each chunk on the way in. Retrieved text is
+        # the injection vector the input guard cannot see.
+        stage = time.time()
+        context, context_violations = self._build_context(results)
+        watch.record("context_guard", stage, time.time())
+        guard_violations["context"] = context_violations
+
         prompt_text, langfuse_prompt = self._build_prompt(query, context)
 
-        answer = await self._call_llm(prompt_text, query, context, langfuse_prompt)
+        stage = time.time()
+        answer, usage = await self._call_llm(
+            prompt_text, query, context, langfuse_prompt
+        )
+        watch.record("generation", stage, time.time())
         answer = (
             answer.strip()
             if answer
@@ -92,7 +117,10 @@ class QAService:
         # Screen the answer. The corpus is the likely source of personal data,
         # so this is the pass that matters for a private-document product.
         if self.output_guard is not None:
+            stage = time.time()
             guarded = self.output_guard.check(answer)
+            watch.record("output_guard", stage, time.time())
+            guard_violations["output"] = guarded.violations
             if guarded.violations:
                 logger.warning(
                     "output guard triggered",
@@ -109,17 +137,47 @@ class QAService:
                     "processing_time_ms": (time.time() - start) * 1000,
                     "blocked": True,
                     "violations": guarded.violations,
+                    "stats": self._stats(
+                        watch, start, results, usage, guard_violations
+                    ),
                 }
             answer = guarded.text
 
-        elapsed = (time.time() - start) * 1000
-
-        sources = self._prepare_sources(results)
-
         return {
             "answer": answer.strip(),
-            "sources": sources,
-            "processing_time_ms": elapsed,
+            "sources": self._prepare_sources(results),
+            "processing_time_ms": (time.time() - start) * 1000,
+            "stats": self._stats(watch, start, results, usage, guard_violations),
+        }
+
+    def _stats(self, watch, start, chunks, usage, guard_violations) -> dict:
+        input_tokens = (usage or {}).get("input", 0)
+        output_tokens = (usage or {}).get("output", 0)
+        cost = estimate_cost(
+            self.provider_name,
+            input_tokens,
+            output_tokens,
+            self.input_price_per_mtok,
+            self.output_price_per_mtok,
+        )
+        return {
+            "timings_ms": watch.as_dict((time.time() - start) * 1000),
+            "retrieval": summarize_retrieval(
+                chunks,
+                retriever=type(self.retriever).__name__,
+                reranker=getattr(self.retriever, "reranker_name", "") or "",
+            ),
+            "tokens": {
+                "input": input_tokens,
+                "output": output_tokens,
+                "total": (usage or {}).get("total", input_tokens + output_tokens),
+            },
+            "cost": cost.as_dict(),
+            "model": {
+                "provider": self.provider_name,
+                "name": self.llm_provider.model_name,
+            },
+            "guards": guard_violations,
         }
 
     @observe
@@ -180,10 +238,36 @@ class QAService:
             "blocked": False,
         }
 
-    def _build_context(self, chunks: List[ChunkResult]) -> str:
-        """Format retrieved chunks into a context string."""
-        parts = [f"[Source: chunk {c.chunk_id}]\n{c.text}" for c in chunks]
-        return "\n\n".join(parts)
+    def _build_context(self, chunks: List[ChunkResult]) -> tuple[str, list[str]]:
+        """Format retrieved chunks into a context string, screening each one.
+
+        The guard neutralises instruction-like spans rather than dropping the
+        chunk: a document that discusses prompt injection is a legitimate thing
+        to ask about, and discarding it would answer the question worse while
+        protecting nothing extra. The fence is belt-and-braces for phrasings
+        the patterns do not catch.
+        """
+        parts = []
+        violations: list[str] = []
+        for chunk in chunks:
+            text = chunk.text
+            if self.context_guard is not None:
+                guarded = self.context_guard.check(text)
+                text = guarded.text
+                if guarded.violations:
+                    logger.warning(
+                        "context guard triggered",
+                        extra={
+                            "violations": guarded.violations,
+                            "severity": guarded.severity,
+                            "chunk_id": str(chunk.chunk_id),
+                        },
+                    )
+                    violations.extend(
+                        f"chunk {chunk.chunk_id}: {v}" for v in guarded.violations
+                    )
+            parts.append(f"[Source: chunk {chunk.chunk_id}]\n{fence(text)}")
+        return "\n\n".join(parts), violations
 
     def _build_prompt(self, query: str, context: str) -> tuple[str, Optional[object]]:
         """get prompt template and formulate user prompt"""
@@ -223,7 +307,7 @@ class QAService:
                     gen_span.update(
                         output=answer, usage_details=usage, metadata=metadata
                     )
-                return answer
+                return answer, usage
             except Exception as e:
                 logger.exception(f"failed llm call {e}")
                 error_resp = (
@@ -231,7 +315,9 @@ class QAService:
                 )
                 if gen_span:
                     gen_span.update(output=error_resp, status_message="error")
-                return error_resp
+                # No usage: a failed call billed nothing, and reporting zero
+                # tokens is the truthful answer rather than a missing one.
+                return error_resp, {}
             finally:
                 if gen_span:
                     gen_span.end()

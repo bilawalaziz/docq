@@ -3,7 +3,11 @@ from langfuse import get_client
 from app.config import settings
 from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
-from app.services.guardrails import build_input_guard, build_output_guard
+from app.services.guardrails import (
+    build_context_guard,
+    build_input_guard,
+    build_output_guard,
+)
 from app.services.qa.prompt_manager import PromptManager
 from app.services.qa.prompt_service import PromptService
 from app.services.qa.qa_service import QAService
@@ -91,6 +95,12 @@ def get_qa_service() -> QAService:
                 else None
             ),
             output_guard=build_output_guard() if settings.guardrails_enabled else None,
+            context_guard=(
+                build_context_guard() if settings.guardrails_enabled else None
+            ),
+            provider_name=settings.llm_provider,
+            input_price_per_mtok=settings.llm_input_price_per_mtok,
+            output_price_per_mtok=settings.llm_output_price_per_mtok,
         )
     return _qa_service
 
