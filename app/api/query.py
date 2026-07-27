@@ -2,10 +2,15 @@ import time
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from app.api.schemas.query import QueryRequest, QueryResponse, TraceCostResponse
+from app.api.schemas.query import (
+    CacheSummary,
+    QueryRequest,
+    QueryResponse,
+    TraceCostResponse,
+)
 from app.services.qa import QAService
 from app.core.logging import get_logger
-from app.dependencies import get_qa_service
+from app.dependencies import get_qa_service, get_semantic_cache
 from langfuse import get_client, propagate_attributes
 
 
@@ -31,6 +36,31 @@ async def trace_cost(trace_id: str):
     from app.services.llm.langfuse_cost import fetch_trace_cost
 
     return TraceCostResponse(**fetch_trace_cost(trace_id))
+
+
+@router.get("/cache", response_model=CacheSummary)
+async def cache_summary():
+    """Cumulative effect of the semantic cache since the counters were reset.
+
+    The dollar figure covers only hits whose original generation had a known
+    price. A hit on a self-hosted model still saves the tokens and the latency,
+    and reporting those as a saving of $0 would understate it as badly as
+    pricing them would overstate it — so both counts are returned.
+    """
+    cache = get_semantic_cache()
+    if cache is None:
+        return CacheSummary(enabled=False)
+    return CacheSummary(enabled=True, **await cache.summary())
+
+
+@router.delete("/cache", response_model=dict)
+async def cache_clear():
+    """Drop every cached answer. Counters are kept, so the hit rate stays
+    comparable across a corpus reload."""
+    cache = get_semantic_cache()
+    if cache is None:
+        return {"enabled": False, "removed": 0}
+    return {"enabled": True, "removed": await cache.clear()}
 
 
 @router.post("", response_model=QueryResponse)

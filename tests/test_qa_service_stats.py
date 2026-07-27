@@ -18,9 +18,15 @@ from app.services.qa.qa_service import QAService
 
 
 class FakeChunk:
-    def __init__(self, text, score=0.9, chunk_id="c1", document_id="d1"):
+    def __init__(
+        self, text, score=0.9, chunk_id="c1", document_id="d1", relevance=0.8
+    ):
         self.text = text
         self.score = score
+        # Absolute relevance, separate from the min-max normalised score. The
+        # default clears the relative floor so these tests exercise the path
+        # they are about rather than the cutoff.
+        self.relevance = relevance
         self.chunk_id = chunk_id
         self.document_id = document_id
         self.document_name = "contract.pdf"

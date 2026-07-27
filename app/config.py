@@ -55,6 +55,31 @@ class Settings(BaseSettings):
     ## so pydantic-settings dropped them and the evaluators used hardcoded values)
     eval_ollama_model: str = ""
     eval_ollama_host: str = ""
+    ## confidence cutoff
+    # Read against ChunkResult.relevance, which is absolute: the cross-encoder's
+    # calibrated probability when a reranker is configured, otherwise the raw
+    # cosine. The two bars are deliberately defaulted differently.
+    #
+    # The relative floor is scale-free — it drops chunks worth less than a
+    # fraction of the best one — so it is safe on either signal and is on by
+    # default. It cannot empty the result set.
+    confidence_relative_floor: float = 0.1
+    # The absolute floor is the one that makes the system abstain, and the right
+    # value depends on the corpus and on whether a reranker is running. Left off
+    # until it has been calibrated: `python -m evals.cli cutoff` sweeps it
+    # against the labelled set and prints the recall given up at each setting.
+    confidence_min_relevance: float = 0.0
+    # 0 = no cap beyond top_k.
+    confidence_max_chunks: int = 0
+    ## semantic cache
+    # Off by default: it changes which answer a question gets, so it should be
+    # a decision rather than a surprise.
+    semantic_cache_enabled: bool = False
+    # Cosine on all-MiniLM-L6-v2. 0.95 is near-paraphrase; lowering it towards
+    # 0.85 starts matching same-topic questions with different answers.
+    semantic_cache_threshold: float = 0.95
+    semantic_cache_ttl_seconds: int = 3600
+    semantic_cache_max_entries: int = 200
     ## guardrails
     guardrails_enabled: bool = True
     max_query_chars: int = 2000

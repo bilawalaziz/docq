@@ -1,6 +1,8 @@
 from langfuse import get_client
 
 from app.config import settings
+from app.services.cache.semantic import SemanticCache
+from app.services.cache.store import RedisCacheStore
 from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
 from app.services.guardrails import (
@@ -8,6 +10,7 @@ from app.services.guardrails import (
     build_input_guard,
     build_output_guard,
 )
+from app.services.qa.confidence import ConfidenceFilter
 from app.services.qa.prompt_manager import PromptManager
 from app.services.qa.prompt_service import PromptService
 from app.services.qa.qa_service import QAService
@@ -79,6 +82,34 @@ def get_prompt_manager() -> PromptManager:
     return _prompt_manager
 
 
+_semantic_cache: SemanticCache | None = None
+
+
+def get_semantic_cache() -> SemanticCache | None:
+    """The shared answer cache, or None when it is switched off.
+
+    Redis-backed so every API worker sees the same entries; a process-local
+    cache behind several workers would hit roughly one time in N and make the
+    hit rate a function of the deployment rather than of the traffic.
+    """
+    global _semantic_cache
+    if not settings.semantic_cache_enabled:
+        return None
+    if _semantic_cache is None:
+        # Imported lazily: this pulls in the sentence-transformer, and the
+        # module is imported by processes that never answer a question.
+        from app.services.embeddings import embed_texts
+
+        _semantic_cache = SemanticCache(
+            store=RedisCacheStore(settings.myredis_url),
+            embed=lambda text: embed_texts([text])[0],
+            threshold=settings.semantic_cache_threshold,
+            ttl_seconds=settings.semantic_cache_ttl_seconds,
+            max_entries=settings.semantic_cache_max_entries,
+        )
+    return _semantic_cache
+
+
 _qa_service: QAService | None = None
 
 
@@ -101,6 +132,12 @@ def get_qa_service() -> QAService:
             provider_name=settings.llm_provider,
             input_price_per_mtok=settings.llm_input_price_per_mtok,
             output_price_per_mtok=settings.llm_output_price_per_mtok,
+            confidence_filter=ConfidenceFilter(
+                min_relevance=settings.confidence_min_relevance,
+                relative_floor=settings.confidence_relative_floor,
+                max_chunks=settings.confidence_max_chunks,
+            ),
+            cache=get_semantic_cache(),
         )
     return _qa_service
 
