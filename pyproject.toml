@@ -48,6 +48,12 @@ eval = [
 mcp = [
     "mcp>=1.2.0",
 ]
+# Experiment tracking for eval runs. The skinny client is deliberate: logging
+# params, metrics and artifacts needs the tracking client, not the server, the
+# UI or the model flavors, which pull in a far larger dependency tree.
+tracking = [
+    "mlflow-skinny>=2.19.0",
+]
 
 [dependency-groups]
 dev = [
