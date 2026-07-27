@@ -1,4 +1,5 @@
 from app.services.guardrails.base import CompositeGuard, Guard, GuardResult
+from app.services.guardrails.context_guards import ContextInjectionGuard, fence
 from app.services.guardrails.input_guards import (
     MaxLengthGuard,
     PIIRedactionGuard,
@@ -24,8 +25,14 @@ def build_output_guard() -> CompositeGuard:
     return CompositeGuard([PromptLeakGuard(), OutputPIIGuard()])
 
 
+def build_context_guard() -> CompositeGuard:
+    """Applied per retrieved chunk, between retrieval and prompt assembly."""
+    return CompositeGuard([ContextInjectionGuard()])
+
+
 __all__ = [
     "CompositeGuard",
+    "ContextInjectionGuard",
     "Guard",
     "GuardResult",
     "MaxLengthGuard",
@@ -33,6 +40,8 @@ __all__ = [
     "PIIRedactionGuard",
     "PromptInjectionGuard",
     "PromptLeakGuard",
+    "build_context_guard",
     "build_input_guard",
     "build_output_guard",
+    "fence",
 ]
