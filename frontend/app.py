@@ -35,6 +35,20 @@ def api_post(path: str, **kwargs):
     return requests.post(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
 
 
+def api_delete(path: str, **kwargs):
+    return requests.delete(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
+
+
+def fetch_cache_summary() -> dict:
+    """Cumulative cache effect. Deliberately uncached: it changes with every
+    question, and a stale hit rate is worse than none."""
+    try:
+        response = api_get("/query/cache")
+        return response.json() if response.status_code == 200 else {}
+    except requests.RequestException:
+        return {}
+
+
 @st.cache_data(ttl=30)
 def fetch_config() -> dict:
     try:
@@ -71,6 +85,14 @@ def _fmt_cost(cost: dict) -> tuple[str, str]:
         "billed by Langfuse" if basis == "langfuse" else "estimated from token counts"
     )
     return f"${usd:.{places}f}", note
+
+
+def _fmt_age(seconds: float) -> str:
+    if seconds < 90:
+        return f"{seconds:.0f}s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f}m"
+    return f"{seconds / 3600:.1f}h"
 
 
 # Langfuse costs a trace asynchronously after ingesting it, so the figure does
@@ -116,9 +138,16 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
     """
     trace_id = result.get("trace_id")
     cost = stats.get("cost", {})
+    cache = stats.get("cache", {})
+    confidence = stats.get("confidence") or {}
     note_suffix = ""
 
-    if trace_id:
+    # Nothing was generated on a cache hit or an abstention, so there is no
+    # billed cost coming. Polling for one would spend a minute of requests and
+    # then report the absence as a Langfuse failure.
+    generated = cache.get("status") != "hit" and not confidence.get("abstained")
+
+    if trace_id and generated:
         entry = _poll_billed_cost(trace_id)
         status = entry["status"]
         if status == cost_poll.RESOLVED:
@@ -135,15 +164,41 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
             note_suffix = " · Langfuse did not cost this trace in time"
 
     cost_value, cost_note = _fmt_cost(cost)
-    top = retrieval.get("top_score")
+    cost_delta = "billed" if cost.get("basis") == "langfuse" else None
+
+    if cache.get("status") == "hit":
+        # This request generated nothing, so its own cost is zero. What is
+        # worth showing is the generation it replaced.
+        avoided = cache.get("usd_avoided")
+        cost_value = "$0.00"
+        cost_delta = "cached"
+        if avoided:
+            cost_note = f"reused an answer that cost ${avoided:.6f}"
+        else:
+            cost_note = (
+                f"reused an answer worth {cache.get('tokens_avoided', 0)} tokens"
+            )
+
+    # The absolute figure when the retriever supplied one, since that is what
+    # the cutoff acts on; the normalised score otherwise.
+    top = confidence.get("top_relevance")
+    top_help = (
+        "Best absolute relevance. Comparable across queries, and the figure "
+        "the confidence cutoff is applied to."
+    )
+    if top is None:
+        top = retrieval.get("top_score")
+        top_help = (
+            "Best chunk score. Comparable within a response and between runs "
+            "of the same retriever, not across retrievers."
+        )
     mean = retrieval.get("mean_score")
 
     columns = st.columns(4)
     columns[0].metric(
         "Top relevance",
         f"{top:.2f}" if top is not None else "n/a",
-        help="Best chunk score. Comparable within a response and between runs "
-        "of the same retriever, not across retrievers.",
+        help=top_help,
     )
     columns[1].metric(
         "Mean relevance",
@@ -165,7 +220,7 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
     columns[3].metric(
         "Cost",
         cost_value,
-        delta="billed" if cost.get("basis") == "langfuse" else None,
+        delta=cost_delta,
         delta_color="off",
         help=cost_note + note_suffix,
     )
@@ -173,7 +228,21 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
 
 def render_answer(result: dict) -> None:
     """The answer, its stats and its sources."""
+    stats = result.get("stats") or {}
+    cache = stats.get("cache", {})
+
     st.markdown("### Answer")
+    if cache.get("status") == "hit":
+        # Stated before the answer, not tucked into the stats. A reused answer
+        # to a question that only resembled yours is the failure mode of this
+        # cache, and it is only catchable if the match is shown.
+        matched = cache.get("matched_question") or ""
+        similarity = cache.get("similarity")
+        age = cache.get("age_seconds")
+        detail = f"{similarity:.3f} similar" if similarity is not None else "matched"
+        if age is not None:
+            detail += f", answered {_fmt_age(age)} ago"
+        st.info(f"Reused a cached answer to “{matched}” ({detail}).")
     st.write(result["answer"])
 
     render_stats(result)
@@ -181,13 +250,21 @@ def render_answer(result: dict) -> None:
     sources = result.get("sources", [])
     st.markdown(f"### Sources ({len(sources)})")
     if not sources:
-        st.info("No relevant passages found in your documents.")
+        if (stats.get("confidence") or {}).get("abstained"):
+            st.info(
+                "Nothing cleared the confidence threshold, so no passages were "
+                "sent to the model and no answer was generated."
+            )
+        else:
+            st.info("No relevant passages found in your documents.")
         return
     for index, source in enumerate(sources, start=1):
         score = source["score"]
-        with st.expander(
-            f"{index}. {source['document_name']} — relevance {score:.2f}"
-        ):
+        relevance = source.get("relevance")
+        label = f"{index}. {source['document_name']} — rank {score:.2f}"
+        if relevance is not None:
+            label += f", relevance {relevance:.3f}"
+        with st.expander(label):
             st.progress(min(max(score, 0.0), 1.0))
             st.text(source["text_preview"])
 
@@ -208,7 +285,9 @@ def render_stats(result: dict) -> None:
     with st.expander("Request detail"):
         stage_names = {
             "input_guard": "Input guard",
+            "cache_lookup": "Cache lookup",
             "retrieval": "Retrieval",
+            "confidence": "Confidence cutoff",
             "context_guard": "Context guard",
             "generation": "Generation",
             "output_guard": "Output guard",
@@ -249,6 +328,25 @@ def render_stats(result: dict) -> None:
                     "input tokens": tokens.get("input"),
                     "output tokens": tokens.get("output"),
                     "cost basis": stats.get("cost", {}).get("basis"),
+                }
+            )
+
+        confidence = stats.get("confidence")
+        if confidence:
+            st.markdown("**Confidence cutoff**")
+            if not confidence.get("enabled"):
+                st.caption(
+                    "Reporting only — no threshold is configured, so nothing "
+                    "was dropped."
+                )
+            st.write(
+                {
+                    "considered": confidence.get("considered"),
+                    "kept": confidence.get("kept"),
+                    "dropped (below floor)": confidence.get("dropped_below_floor"),
+                    "dropped (below top)": confidence.get("dropped_below_relative"),
+                    "no absolute score": confidence.get("unscored"),
+                    "top relevance": confidence.get("top_relevance"),
                 }
             )
 
@@ -330,6 +428,48 @@ with st.sidebar:
         )
     else:
         st.warning("Could not read configuration from the API.")
+
+    st.divider()
+
+    st.header("Semantic cache")
+    summary = fetch_cache_summary()
+    if not summary.get("enabled", False):
+        st.caption(
+            "Off. Set `SEMANTIC_CACHE_ENABLED=true` to reuse answers to "
+            "questions that mean the same thing."
+        )
+    else:
+        lookups = summary.get("lookups", 0)
+        hit_rate = summary.get("hit_rate")
+        left, right = st.columns(2)
+        left.metric(
+            "Hit rate",
+            f"{hit_rate:.0%}" if hit_rate is not None else "n/a",
+            help=f"{summary.get('hits', 0)} of {lookups} lookups.",
+        )
+        right.metric(
+            "Saved",
+            f"${summary.get('usd_avoided', 0.0):.4f}",
+            help="Only counts hits whose original generation had a known "
+            "price. Hits on a self-hosted model save tokens and latency but "
+            "no money.",
+        )
+        unpriced = summary.get("unpriced_hits", 0)
+        st.caption(
+            f"{summary.get('tokens_avoided', 0):,} tokens avoided"
+            + (f" · {unpriced} unpriced hits" if unpriced else "")
+            + f" · matches above {summary.get('threshold', 0):.2f} cosine"
+        )
+        if st.button("Clear cached answers"):
+            try:
+                response = api_delete("/query/cache")
+                if response.status_code == 200:
+                    st.success(f"Removed {response.json().get('removed', 0)} answers.")
+                    st.rerun()
+                else:
+                    st.error(response.text)
+            except requests.RequestException as exc:
+                st.error(f"Cannot reach the API: {exc}")
 
     st.divider()
 
