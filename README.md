@@ -30,9 +30,13 @@ question
    ↓
 input guard               length, injection, PII redaction — before embedding
    ↓
+semantic cache            optional, answers a paraphrase from the last answer
+   ↓
 hybrid retrieval          pgvector cosine + BM25, min-max fused
    ↓
 cross-encoder rerank      optional, reorders the candidate pool
+   ↓
+confidence cutoff         drops weak chunks; abstains when nothing is relevant
    ↓
 context guard             injection in retrieved text, neutralised and fenced
    ↓
@@ -76,10 +80,12 @@ as a metric row with a breakdown underneath:
 | | |
 |---|---|
 | Relevance | top, mean and min chunk score, plus the spread |
-| Timings | input guard, retrieval, context guard, generation, output guard, total |
+| Timings | input guard, cache lookup, retrieval, cutoff, context guard, generation, output guard, total |
 | Tokens | input and output, from the provider's own usage report |
 | Cost | see below |
 | Guards | anything the three guards acted on, per request |
+| Confidence | chunks considered, kept and dropped, and whether it abstained |
+| Cache | hit or miss, and what a hit avoided |
 
 **The spread is worth as much as the top score.** Five chunks all at 0.8 means
 retrieval found a consistent seam; 0.9 down to 0.1 means most of the context is
@@ -115,6 +121,122 @@ verdict.
 Note that Langfuse has no price for a self-hosted model unless you define a
 custom model price there, so for the default local setup the `local` basis is
 the more informative of the two.
+
+## Two ways not to pay for an answer
+
+Generation is where a request spends its money. Retrieval reads a database;
+the model is billed per token, and every chunk that reaches the prompt is paid
+for whether or not it contributed. Two stages act on that, and both report what
+they did.
+
+### Score is not relevance
+
+Both stages need to know whether a chunk is *any good*, and until recently
+nothing in this codebase could say. Every retriever min-max normalises its
+scores over the candidates it happened to fetch, and so did the cross-encoder
+reranker — which means the best chunk scores 1.0 whether the model rated it
+highly or rejected it outright.
+
+Measured against `cross-encoder/ms-marco-MiniLM-L-6-v2`, asking *"What is the
+parental leave policy?"* of a corpus that contains it: the passage stating the
+policy scores **+2.086**, a tangentially related one **-4.437**, and unrelated
+passages cluster at **-11.3**. Now ask something the corpus cannot answer —
+every candidate lands at -11.3, and after normalisation the best of them is
+*still* reported at 1.0. The score claims total confidence in a chunk the model
+considers irrelevant.
+
+So `ChunkResult` carries two figures. `score` ranks chunks within one response
+and is what the UI shows as rank. `relevance` is absolute and comparable across
+queries: the cross-encoder's calibrated probability where a reranker ran, the
+raw cosine otherwise, and `None` where no absolute signal exists — which means
+*unknown*, never zero.
+
+### Confidence cutoff
+
+`app/services/qa/confidence.py` reads `relevance` and drops what falls below the
+bar. There are two bars because they fail in different directions:
+
+| | |
+|---|---|
+| `CONFIDENCE_RELATIVE_FLOOR` | a fraction of the best chunk's relevance — "is this still in the same league as the best one?" Scale-free, so it is safe on either signal, and it cannot empty the result set. Defaults to `0.1`. |
+| `CONFIDENCE_MIN_RELEVANCE` | an absolute bar — "is anything here relevant at all?" This is the one that enables abstention. Defaults to `0.0`, off. |
+
+When nothing clears the absolute floor the service **abstains**: no prompt is
+assembled and no generation is billed. Asking a model to answer from passages
+retrieval has already judged irrelevant buys a hallucination at full price. An
+abstention returns no sources either — citing passages just declared irrelevant
+would invite the reader to treat them as an answer.
+
+A chunk with no relevance is always kept. Unknown is not zero, and a filter that
+read absence as irrelevance could silently empty a working retriever.
+
+The absolute floor ships off because the right value depends on the corpus and
+on whether a reranker is running; the two signals are on different scales.
+Calibrate it against the golden set rather than guessing:
+
+```bash
+python -m evals.cli cutoff --config hybrid-minilm
+```
+
+It sweeps thresholds and prints, for each, how many chunks were dropped, how
+many prompt tokens that saves, and how much recall it costs — measured against
+what retrieval actually returned, since the cutoff cannot be blamed for a chunk
+retrieval never fetched. The column that decides usability is `false`: queries
+where retrieval **did** find a relevant chunk and the cutoff threw it away. Any
+value above zero is a regression, not a saving. The recommendation is the
+highest threshold with no false abstentions that holds recall, or an explicit
+"leave it at 0.0" when no threshold clears both bars.
+
+### Semantic cache
+
+Off by default; set `SEMANTIC_CACHE_ENABLED=true`.
+
+An exact-match cache on question text almost never fires here: *"what is the
+parental leave policy"* and *"how much parental leave do I get"* are the same
+request and share no useful key. This one embeds the question and matches on
+cosine, so a hit skips retrieval **and** generation.
+
+The risk runs the opposite way from a normal cache. A wrong hit does not serve
+stale data, it serves a confidently-worded answer to a question nobody asked,
+and the user has no way to tell. Four things hold that down:
+
+- **`SEMANTIC_CACHE_THRESHOLD`**, default `0.95`. On all-MiniLM-L6-v2 that is
+  near-paraphrase, not merely same-topic. Lowering it towards 0.85 starts
+  matching questions with genuinely different answers.
+- **Namespacing on everything that changes the answer** — the model, the prompt
+  text, `top_k` and the document filter. Editing a prompt invalidates answers
+  produced by the old one; a cached answer computed over one document set is
+  simply a different answer, however identical the question.
+- **`SEMANTIC_CACHE_TTL_SECONDS`**, default one hour, so an edited corpus stops
+  being answered from memory.
+- **The match is shown.** The UI names the question it reused and how similar it
+  was, above the answer rather than buried in the stats.
+
+Only clean answers are stored. An abstention, a guard-blocked response and a
+failed generation are each returned without being cached — caching a refusal
+would keep refusing for the rest of the TTL, even after the missing document is
+uploaded.
+
+Entries live in Redis so every worker shares one cache, capped at
+`SEMANTIC_CACHE_MAX_ENTRIES` (default 200) and evicted oldest-first. Vectors and
+answers sit in separate hashes: a lookup scores every candidate vector but reads
+at most one answer. Every store operation degrades to a miss on connection
+failure, because a cache that raises turns a latency optimisation into an outage.
+
+`GET /query/cache` reports the cumulative effect, also shown in the sidebar:
+
+```json
+{"hits": 12, "misses": 40, "hit_rate": 0.23,
+ "tokens_avoided": 18400, "usd_avoided": 0.0412,
+ "priced_hits": 12, "unpriced_hits": 0}
+```
+
+Savings are recorded per entry at write time rather than assumed from a flat
+rate, so the figure stays honest when the model or its pricing changes
+mid-cache. Hits on a self-hosted model save tokens and latency but no money;
+those are counted separately rather than reported as a $0 saving. `DELETE
+/query/cache` drops the entries and keeps the counters, so the hit rate stays
+comparable across a corpus reload.
 
 ## Pluggable backends
 
