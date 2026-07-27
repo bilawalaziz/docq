@@ -47,6 +47,141 @@ def fetch_documents() -> list[dict]:
         return []
 
 
+def _fmt_cost(cost: dict) -> tuple[str, str]:
+    """Cost as a display value and the caveat that goes under it.
+
+    An unpriced hosted model shows "n/a", never "$0.00" — a request that was
+    billed and a request that was free must not look the same.
+    """
+    basis = cost.get("basis", "unknown")
+    usd = cost.get("usd")
+    if basis == "local":
+        return "$0.00", "self-hosted, no per-token price"
+    if usd is None:
+        return "n/a", "no rate configured for this model"
+    return f"${usd:.4f}", "billed" if basis == "langfuse" else "estimated"
+
+
+def render_stats(result: dict) -> None:
+    """Retrieval, timing and cost for one answer."""
+    stats = result.get("stats") or {}
+    if not stats:
+        st.caption(f"Answered in {result.get('processing_time_ms', 0):.0f} ms")
+        return
+
+    retrieval = stats.get("retrieval", {})
+    tokens = stats.get("tokens", {})
+    timings = stats.get("timings_ms", {})
+    cost_value, cost_note = _fmt_cost(stats.get("cost", {}))
+
+    top = retrieval.get("top_score")
+    mean = retrieval.get("mean_score")
+    columns = st.columns(4)
+    columns[0].metric(
+        "Top relevance",
+        f"{top:.2f}" if top is not None else "n/a",
+        help="Best chunk score. Comparable within a response and between runs "
+        "of the same retriever, not across retrievers.",
+    )
+    columns[1].metric(
+        "Mean relevance",
+        f"{mean:.2f}" if mean is not None else "n/a",
+        delta=(
+            f"spread {retrieval['score_spread']:.2f}"
+            if retrieval.get("score_spread") is not None
+            else None
+        ),
+        delta_color="off",
+        help="A wide spread means the lower-ranked chunks padded the prompt "
+        "without contributing much.",
+    )
+    columns[2].metric(
+        "Time",
+        f"{timings.get('total', result.get('processing_time_ms', 0)):.0f} ms",
+        help="End to end, including guards.",
+    )
+    columns[3].metric("Cost", cost_value, help=cost_note)
+
+    with st.expander("Request detail"):
+        stage_names = {
+            "input_guard": "Input guard",
+            "retrieval": "Retrieval",
+            "context_guard": "Context guard",
+            "generation": "Generation",
+            "output_guard": "Output guard",
+            "total": "Total",
+        }
+        st.markdown("**Where the time went**")
+        st.dataframe(
+            [
+                {"Stage": stage_names.get(k, k), "ms": round(v, 1)}
+                for k, v in timings.items()
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Retrieval**")
+            st.write(
+                {
+                    "chunks": retrieval.get("chunks"),
+                    "documents": retrieval.get("documents"),
+                    "retriever": retrieval.get("retriever"),
+                    "reranker": retrieval.get("reranker"),
+                    "top / mean / min": " / ".join(
+                        f"{retrieval[key]:.3f}" if retrieval.get(key) is not None else "n/a"
+                        for key in ("top_score", "mean_score", "min_score")
+                    ),
+                }
+            )
+        with right:
+            model = stats.get("model", {})
+            st.markdown("**Model and tokens**")
+            st.write(
+                {
+                    "provider": model.get("provider"),
+                    "model": model.get("name"),
+                    "input tokens": tokens.get("input"),
+                    "output tokens": tokens.get("output"),
+                    "cost basis": stats.get("cost", {}).get("basis"),
+                }
+            )
+
+        trace_id = result.get("trace_id")
+        if trace_id:
+            # Langfuse costs a trace after ingestion, so this is a follow-up
+            # lookup rather than something the answer could have carried.
+            if st.button("Fetch billed cost from Langfuse", key=f"cost_{trace_id}"):
+                try:
+                    billed = api_get(f"/query/cost/{trace_id}")
+                    payload = billed.json() if billed.status_code == 200 else {}
+                except requests.RequestException as exc:
+                    payload = {}
+                    st.warning(f"Could not reach the API: {exc}")
+                if payload.get("usd") is not None:
+                    st.success(
+                        f"Langfuse billed ${payload['usd']:.6f} "
+                        f"across {payload.get('observations', 0)} generation(s)."
+                    )
+                elif payload.get("basis") == "not_priced":
+                    st.info(
+                        "Langfuse has no price for this model. Local models are "
+                        "unpriced unless a custom model price is defined there."
+                    )
+                else:
+                    st.info(
+                        "Not costed yet. Langfuse calculates cost after it "
+                        "ingests the trace; try again in a moment."
+                    )
+
+    guards = stats.get("guards", {})
+    flagged = [v for key in ("input", "context", "output") for v in guards.get(key, [])]
+    if flagged:
+        st.warning("Guardrails acted on this request:\n\n" + "\n".join(f"- {v}" for v in flagged))
+
+
 st.title("📄 DocQ – Ask Your Documents")
 
 # ---------------------------------------------------------------- sidebar ---
@@ -226,6 +361,8 @@ with tab_ask:
                 st.markdown("### Answer")
                 st.write(result["answer"])
 
+                render_stats(result)
+
                 sources = result.get("sources", [])
                 st.markdown(f"### Sources ({len(sources)})")
                 if sources:
@@ -238,8 +375,6 @@ with tab_ask:
                             st.text(source["text_preview"])
                 else:
                     st.info("No relevant passages found in your documents.")
-
-                st.caption(f"Answered in {result['processing_time_ms']:.0f} ms")
             else:
                 st.error(f"Query failed: {response.text}")
         except requests.RequestException as exc:
