@@ -1,8 +1,6 @@
 import hashlib
-import uuid
 from pathlib import Path
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Document
 from app.db.session import AsyncSessionLocal
 from app.services.processing import process_document_task

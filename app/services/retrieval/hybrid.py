@@ -4,7 +4,7 @@ from sqlalchemy import select, text as sql_text
 from rank_bm25 import BM25Okapi
 
 from app.db.models import Document
-from .base import RetrieverProtocol, ChunkResult, get_reranker
+from .base import ChunkResult, get_reranker
 from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
 from app.config import settings
@@ -12,6 +12,18 @@ import structlog
 from langfuse import observe
 
 logger = structlog.get_logger(__name__)
+
+
+async def _fetch_document_names(document_ids) -> dict[str, str]:
+    """Map document ids to filenames, defaulting to 'Unknown'."""
+    doc_ids = {d for d in document_ids if d}
+    if not doc_ids:
+        return {}
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(Document.id, Document.filename).where(Document.id.in_(doc_ids))
+        )
+        return {str(doc_id): filename or "Unknown" for doc_id, filename in result}
 
 
 class HybridRetriever:
@@ -151,17 +163,7 @@ class HybridRetriever:
             reranked = reranked[:top_k]
 
             # Fetch document names for the final top_k chunks
-            final_ids = [c.chunk_id for c in reranked]
-            doc_map = {}
-            if final_ids:
-                async with AsyncSessionLocal() as session:
-                    doc_result = await session.execute(
-                        select(Document.id, Document.filename).where(
-                            Document.id.in_(final_ids)
-                        )
-                    )
-                    for doc_id, filename in doc_result:
-                        doc_map[str(doc_id)] = filename if filename else "Unknown"
+            doc_map = await _fetch_document_names(c.document_id for c in reranked)
             # Attach document names
             for chunk in reranked:
                 chunk.document_name = doc_map.get(chunk.document_id, "Unknown")
@@ -169,18 +171,9 @@ class HybridRetriever:
         else:
             # No reranker: just take top_k from the fused list
             final = candidate_chunks[:top_k]
-            # Collect document names
-            final_ids = [str(cid) for cid, _, _, _ in final]
-            doc_map = {}
-            if final_ids:
-                async with AsyncSessionLocal() as session:
-                    doc_result = await session.execute(
-                        select(Document.id, Document.filename).where(
-                            Document.id.in_(final_ids)
-                        )
-                    )
-                    for doc_id, filename in doc_result:
-                        doc_map[str(doc_id)] = filename if filename else "Unknown"
+            doc_map = await _fetch_document_names(
+                str(doc_id) for _, _, doc_id, _ in final
+            )
             final_chunks = [
                 ChunkResult(
                     chunk_id=str(cid),

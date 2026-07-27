@@ -8,6 +8,8 @@ from app.api.health import router as health_router
 from app.api.documents import router as document_router
 from app.api.prompts import router as prompt_router
 from app.api.query import router as query_router
+from app.api.search import router as search_router
+from app.api.system import router as system_router
 from app.db.session import engine
 from app.db.base import Base
 from langfuse import get_client
@@ -46,7 +48,9 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(document_router)
     app.include_router(query_router)
+    app.include_router(search_router)
     app.include_router(prompt_router)
+    app.include_router(system_router)
 
     return app
 

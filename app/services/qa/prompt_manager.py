@@ -108,7 +108,7 @@ class PromptManager:
                 f"Loaded prompt '{prompt_name}' from Langfuse (v{lf_prompt.version})"
             )
             return template
-        except Exception as e:
+        except Exception:
             logger.exception(
                 f"exception occurred while loading prompt {prompt_name} template from langfuse."
             )
@@ -143,7 +143,7 @@ class PromptManager:
             if not secret_key:
                 secret_key = settings.langfuse_secret_key
             template_json = json.dumps(
-                template.dict(), sort_keys=True, separators=(",", ":")
+                template, sort_keys=True, separators=(",", ":")
             )
 
             signature = hmac.new(

@@ -1,1 +1,210 @@
-# docq
+# DocQ
+
+Local-first document Q&A over your own PDFs. Documents are parsed, chunked and
+embedded locally, then answered against with a pluggable LLM backend — nothing has
+to leave the machine.
+
+The part worth looking at is the **evaluation pipeline**: retrieval quality is
+measured on its own, before answer quality, so you can tell whether a bad answer
+came from bad retrieval or bad generation.
+
+## Quick start
+
+```bash
+cp .env.example .env          # then set RETRIEVER=hybrid
+docker compose up -d
+```
+
+| Service | URL |
+|---|---|
+| Streamlit UI | <http://localhost:8501> |
+| API docs | <http://localhost:8000/docs> |
+| Langfuse | <http://localhost:3000> |
+
+Upload a PDF in the sidebar, wait for it to finish processing, then ask a question.
+
+## How a question is answered
+
+```text
+question
+   ↓
+input guard               length, injection, PII redaction — before embedding
+   ↓
+hybrid retrieval          pgvector cosine + BM25, min-max fused
+   ↓
+cross-encoder rerank      optional, reorders the candidate pool
+   ↓
+prompt assembly           versioned YAML, local file or Langfuse
+   ↓
+LLM                       Ollama, OpenAI or Bedrock
+   ↓
+output guard              PII, prompt leak — the corpus is the likely PII source
+   ↓
+answer + cited sources    traced end to end in Langfuse
+```
+
+Both guards run locally, with no call to a moderation API: shipping the text of a
+private document elsewhere to have it checked would defeat the point. The input
+guard redacts rather than blocks for PII, because someone pasting an email address
+into a question is asking a legitimate question badly, not attacking the system.
+
+Ingestion runs separately on a Celery worker: PDF → SHA-256 dedup → chunk → embed
+→ pgvector (and Chroma, if enabled).
+
+## Pluggable backends
+
+Everything below is selected by environment variable; see `CLAUDE.md` for the full
+settings table.
+
+| Layer | Options |
+|---|---|
+| Retriever | `hybrid` (vector + BM25), `vector`, `chroma` |
+| Reranker | MiniLM, bge-reranker, ColBERT (sidecar), Cohere |
+| LLM | Ollama, OpenAI, AWS Bedrock |
+| Query transform | HyDE, multi-query with reciprocal rank fusion |
+| Prompts | Local YAML or Langfuse-hosted, with versioning and caching |
+
+Two of these are worth explaining:
+
+**Bedrock against local Ollama.** `BEDROCK_ENDPOINT_URL` points the real `boto3`
+client at the `bedrock-shim` service, which implements the Bedrock Runtime Converse
+API on top of Ollama. The production code path — SigV4, the Converse wire format,
+everything — runs unchanged in development; only the endpoint differs.
+
+**ColBERT in its own container.** `pylate` pins `sentence-transformers==5.3.0` while
+the app needs `>=5.4.1` for its embedding model and cross-encoder. Rather than
+downgrade the core retrieval path, ColBERT runs as a sidecar with its own pinned
+dependencies and is called over HTTP.
+
+## MCP server
+
+`mcp_server/` exposes the corpus to any MCP client — Claude Desktop, Claude Code,
+or an agent framework — as four tools:
+
+| Tool | |
+|---|---|
+| `list_documents` | ids, filenames and ingestion status, for scoping a query |
+| `search_documents` | retrieved passages, no generation |
+| `ask_documents` | DocQ's own answer, with citations |
+| `describe_retrieval_config` | which retriever, reranker and model served the request |
+
+The split between the middle two is the point. An MCP client is itself a model, so
+having DocQ generate prose for it to summarise costs a second generation and throws
+away the evidence. `search_documents` is the recommended tool and returns full chunk
+text rather than the 300-character preview the answer path returns; `ask_documents`
+exists for when DocQ's own prompt, model and guardrails should produce the answer.
+
+Both go through the same input guard as the HTTP API, so an MCP client cannot use
+the retrieval path to route around it.
+
+The server talks to the API over HTTP rather than importing `app`. A client spawns
+it on demand, and importing the application would pull torch, sentence-transformers,
+chromadb and a database connection into a process whose job is to forward a
+question.
+
+```bash
+uv sync --extra mcp
+DOCQ_API_URL=http://localhost:8000 uv run python -m mcp_server.server
+```
+
+For Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "docq": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/docq", "python", "-m", "mcp_server.server"],
+      "env": { "DOCQ_API_URL": "http://localhost:8000" }
+    }
+  }
+}
+```
+
+`DOCQ_TIMEOUT` defaults to 120s because generation against a local model is slow;
+`DOCQ_MCP_TRANSPORT` accepts `stdio` (default), `sse` or `streamable-http`.
+
+## Evaluation
+
+### Retrieval quality
+
+Scored without an LLM in the loop, so it is fast and deterministic.
+
+```bash
+python -m evals.cli generate --per-doc 4 --model mistral:latest   # build a golden set
+python -m evals.cli inspect                                        # summarize it
+python -m evals.cli run --configs hybrid-pool-only,hybrid-minilm,hybrid-bge
+```
+
+Reports recall@k, precision@k, nDCG@k, MRR and hit-rate, with a paired per-query
+comparison between configurations:
+
+| config | recall@5 | nDCG@5 | MRR | latency |
+|---|---|---|---|---|
+| hybrid-pool-only | 0.692 | 0.692 | 0.703 | 33 ms |
+| hybrid-minilm | 0.769 | 0.769 | 0.769 | 72 ms |
+| hybrid-bge | 0.769 | 0.741 | 0.731 | 356 ms |
+| hybrid-colbert | 0.769 | 0.769 | 0.769 | 6843 ms |
+
+*(13-question golden set; every difference here is within noise — see below.)*
+
+Three decisions that make these numbers mean something:
+
+- **The baseline is `hybrid-pool-only`, not `hybrid-baseline`.** Hybrid normalizes
+  fusion scores over the candidates it actually fetched, so retrieving 20 and
+  truncating to 5 is not the same ranking as retrieving 5. Comparing a reranker
+  against the production path would credit it with that difference.
+- **Every reranker sees an identical candidate pool.** Results are cached and handed
+  out as copies, since rerankers mutate scores and sort in place.
+- **Differences are reported as paired wins/losses with a bootstrap interval**, and
+  marked inconclusive when the interval spans zero. Below ~30 questions almost
+  everything is.
+
+### Golden set generation
+
+Questions are generated from the ingested corpus and gated on quality, because a
+weak test set silently invalidates every comparison. Questions that lift 3-word
+phrases from their source chunk are regenerated, then dropped: keyword search finds
+those trivially, which flatters BM25 and leaves a reranker nothing to fix. Gating on
+phrases rather than words avoids penalising a question for naming its subject.
+
+Chunk ids are recorded alongside each question — without them there is no ground
+truth to score retrieval against.
+
+### Answer quality
+
+Run after retrieval has been checked, so a low faithfulness score can be attributed
+correctly: missing context is a retrieval problem wearing a generation problem's
+clothes.
+
+```bash
+python scripts/evaluate.py --limit 10      # Ragas over the golden set
+python scripts/score_traces.py --limit 20  # score real traces from Langfuse
+```
+
+Both judges run against local Ollama rather than a hosted API.
+
+## Development
+
+```bash
+uv sync
+uv run ruff check .
+uv run pytest
+```
+
+Running scripts from the host rather than inside a container needs
+`PROMPTS_DIR=app/prompts` and a `DB_URL` pointing at `localhost`.
+
+## Layout
+
+| Path | |
+|---|---|
+| `app/api/` | FastAPI routes |
+| `app/services/retrieval/` | Retrievers, reranking, query transforms |
+| `app/services/qa/` | Prompt management and the QA service |
+| `app/services/guardrails/` | Input and output guards |
+| `mcp_server/` | MCP server over the corpus |
+| `evals/` | Retrieval metrics, golden set, A/B harness |
+| `scripts/` | Answer-quality evaluation and trace scoring |
+| `bedrock_shim/`, `colbert_reranker/` | Sidecar services |
+| `frontend/` | Streamlit UI |
