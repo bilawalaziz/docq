@@ -98,13 +98,23 @@ harder to notice than a missing one.
 
 `langfuse` is the fourth: Langfuse computes cost server-side from its own model
 catalogue and writes it onto the trace, which is the number the dashboards bill
-against. It is a follow-up lookup rather than part of the answer, because the
-figure only exists after the trace has been ingested and costed — blocking a
-chat response on that round trip would buy latency for a value that is usually
-still null on the first ask. `GET /query/cost/{trace_id}` fetches it, and the UI
-has a button for it. Note that Langfuse has no price for a self-hosted model
-unless you define a custom model price there, so for the default local setup the
-`local` basis is the more informative of the two.
+against. It cannot be part of the answer, because the figure only exists after
+the trace has been ingested and costed — blocking a chat response on that round
+trip would buy latency for a value that is usually still null on the first ask.
+
+So the UI shows the estimate immediately and **upgrades it in place** once
+Langfuse has a figure, polling `GET /query/cost/{trace_id}` every three seconds
+for about a minute. The poll lives in a Streamlit fragment, which reruns itself
+without re-running the page, so the answer above is neither re-fetched nor
+re-rendered while it waits. Three outcomes end the polling: a cost arrives, the
+model turns out to be unpriced (waiting will not fix that), or the budget runs
+out and the estimate stands. A request that simply fails spends an attempt
+rather than counting as "no cost" — a briefly unreachable Langfuse is not a
+verdict.
+
+Note that Langfuse has no price for a self-hosted model unless you define a
+custom model price there, so for the default local setup the `local` basis is
+the more informative of the two.
 
 ## Pluggable backends
 
