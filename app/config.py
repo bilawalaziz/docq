@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     bedrock_access_key: str = ""
     bedrock_secret_key: str = ""
     bedrock_read_timeout: int = 120
+    ## cost reporting
+    # Per million tokens, the unit every vendor quotes. Left at 0 so a hosted
+    # model with no rate configured reports cost as unknown rather than as
+    # zero; a self-hosted model is 0.0 regardless, having no per-token price.
+    llm_input_price_per_mtok: float = 0.0
+    llm_output_price_per_mtok: float = 0.0
     ## telemetry
     langfuse_enabled: bool = True
     langfuse_public_key: str = ""

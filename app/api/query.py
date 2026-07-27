@@ -2,7 +2,7 @@ import time
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from app.api.schemas.query import QueryRequest, QueryResponse
+from app.api.schemas.query import QueryRequest, QueryResponse, TraceCostResponse
 from app.services.qa import QAService
 from app.core.logging import get_logger
 from app.dependencies import get_qa_service
@@ -18,6 +18,19 @@ logger = get_logger(__name__)
 async def redirect_trailing_slash(req: QueryRequest, request: Request):
     """Redirect POST /query/ to /query (avoid 307)."""
     return RedirectResponse(url="/query", status_code=308)
+
+
+@router.get("/cost/{trace_id}", response_model=TraceCostResponse)
+async def trace_cost(trace_id: str):
+    """Billed cost of a previous answer, once Langfuse has costed the trace.
+
+    Separate from the answer because Langfuse computes cost server-side after
+    ingestion; blocking the answer on that round trip would add latency for a
+    figure that is usually still null on the first ask.
+    """
+    from app.services.llm.langfuse_cost import fetch_trace_cost
+
+    return TraceCostResponse(**fetch_trace_cost(trace_id))
 
 
 @router.post("", response_model=QueryResponse)
@@ -73,6 +86,9 @@ async def query_documents(
 
                 elapsed = (time.time() - start) * 1000
                 result["processing_time_ms"] = elapsed
+                # Returned so the caller can ask Langfuse for the billed cost
+                # once the trace has been ingested and costed.
+                result["trace_id"] = trace_id
 
                 # Update the root span with the final output
                 span.update(output=result)
