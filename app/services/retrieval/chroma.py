@@ -74,6 +74,7 @@ class ChromaRetriever:
                 # cosine distance -> similarity, clamped to the 0..1 score contract
                 score=max(0.0, min(1.0, 1.0 - distance)),
                 document_id=str(metadata.get("document_id", "")),
+                relevance=max(0.0, min(1.0, 1.0 - distance)),
             )
             for chunk_id, text, metadata, distance in zip(
                 ids, documents, metadatas, distances

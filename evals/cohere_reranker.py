@@ -63,8 +63,11 @@ class CohereReranker:
         for result in response.results:
             chunk = chunks[result.index]
             # Cohere returns a 0..1 relevance score, matching the ChunkResult
-            # contract, so no renormalisation is needed.
+            # contract, so no renormalisation is needed. It is also absolute
+            # rather than normalised over this candidate set, which makes it a
+            # valid confidence signal as well as a ranking one.
             chunk.score = float(result.relevance_score)
+            chunk.relevance = float(result.relevance_score)
             ranked.append(chunk)
 
         logger.info("cohere rerank complete", model=self.model, n_chunks=len(chunks))

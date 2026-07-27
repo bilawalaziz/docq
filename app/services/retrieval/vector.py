@@ -99,6 +99,10 @@ class VectorRetriever:
                 score=row.score,
                 document_id=str(row.document_id),
                 document_name=doc_map.get(str(row.document_id), "Unknown"),
+                # Cosine similarity is already absolute, so here score and
+                # relevance start out the same. The reranker below overwrites
+                # relevance with its own calibrated figure when it runs.
+                relevance=row.score,
             )
             for row in rows
         ]
