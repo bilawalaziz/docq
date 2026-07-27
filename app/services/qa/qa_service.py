@@ -122,6 +122,64 @@ class QAService:
             "processing_time_ms": elapsed,
         }
 
+    @observe
+    async def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        document_ids: list[str] = None,
+    ) -> dict:
+        """Retrieve without generating.
+
+        This is the same guarded question path as ``answer_question`` minus the
+        LLM call. It exists for callers that are themselves a model — an MCP
+        client, for instance — where generating an answer here only to hand it
+        to another model wastes a generation and hides the evidence.
+        """
+        start = time.time()
+
+        if self.input_guard is not None:
+            guarded = self.input_guard.check(query)
+            if guarded.violations:
+                logger.warning(
+                    "input guard triggered on search",
+                    extra={
+                        "violations": guarded.violations,
+                        "severity": guarded.severity,
+                        "blocked": guarded.blocked,
+                    },
+                )
+            if guarded.blocked:
+                return {
+                    "chunks": [],
+                    "processing_time_ms": (time.time() - start) * 1000,
+                    "blocked": True,
+                    "violations": guarded.violations,
+                }
+            query = guarded.text
+
+        results = await self.retriever.retrieve(
+            query, top_k=top_k, filter_doc_ids=document_ids
+        )
+
+        return {
+            "chunks": [
+                {
+                    "chunk_id": c.chunk_id,
+                    "score": c.score,
+                    "document_id": c.document_id,
+                    "document_name": c.document_name,
+                    # Full text, not the 300-char preview the answer path
+                    # returns: a caller with no generated answer has nothing
+                    # else to reason over.
+                    "text": clean_text(c.text),
+                }
+                for c in results
+            ],
+            "processing_time_ms": (time.time() - start) * 1000,
+            "blocked": False,
+        }
+
     def _build_context(self, chunks: List[ChunkResult]) -> str:
         """Format retrieved chunks into a context string."""
         parts = [f"[Source: chunk {c.chunk_id}]\n{c.text}" for c in chunks]
