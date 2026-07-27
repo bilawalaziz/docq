@@ -37,10 +37,15 @@ from app.core.logging import get_logger  # noqa: E402
 from app.dependencies import get_qa_service  # noqa: E402
 from evals.dataset import load_dataset  # noqa: E402
 from evals.generation import evaluator_host, evaluator_model_name  # noqa: E402
+from evals.metrics import mean_metrics  # noqa: E402
+from evals.text_metrics import score_answers  # noqa: E402
 
 logger = get_logger(__name__)
 
 METRIC_NAMES = ("faithfulness", "answer_relevancy", "context_precision", "context_recall")
+# Reference-based scores, kept apart from the judge scores above: these compare
+# the answer against a written reference, not against the retrieved context.
+REFERENCE_METRIC_NAMES = ("rouge1_f", "rouge2_f", "rougeL_f", "bertscore_f")
 REPORT_PATH = Path("evals/results/generation.md")
 
 
@@ -120,15 +125,67 @@ def push_scores(client, per_sample, results) -> None:
         pass
 
 
-def write_report(means: dict[str, float], backend: str, n: int) -> Path:
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    rows = "\n".join(
-        f"| {name.replace('_', ' ').title()} | {means[name]:.3f} |" for name in METRIC_NAMES
+def push_reference_scores(client, rows, results) -> None:
+    """Attach the reference-based scores to the same traces as the judge scores."""
+    for index, scores in enumerate(rows):
+        trace_id = results[index].get("trace_id")
+        if not trace_id:
+            continue
+        for name in REFERENCE_METRIC_NAMES:
+            value = scores.get(name)
+            if value is None or math.isnan(value):
+                continue
+            try:
+                client.create_score(
+                    trace_id=trace_id,
+                    name=name,
+                    value=float(value),
+                    comment="reference-based",
+                )
+            except Exception as exc:
+                logger.warning("could not push score", error=str(exc))
+
+
+def _rows(names, means) -> str:
+    return "\n".join(
+        f"| {name.replace('_', ' ').title()} | {_fmt(means.get(name))} |"
+        for name in names
     )
+
+
+def _fmt(value) -> str:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return "n/a"
+    return f"{value:.3f}"
+
+
+def write_report(
+    means: dict[str, float],
+    reference_means: dict[str, float],
+    backend: str,
+    n: int,
+    n_referenced: int,
+) -> Path:
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    reference_section = ""
+    if n_referenced:
+        reference_section = (
+            "\n## Against the reference answer\n\n"
+            "| Metric | Value |\n|---|---|\n"
+            f"{_rows(REFERENCE_METRIC_NAMES, reference_means)}\n\n"
+            f"Scored on the {n_referenced} of {n} question(s) that have a "
+            "reference answer.\n\n"
+            "BERTScore here uses the local MiniLM encoder with no baseline "
+            "rescaling, so it is not comparable to published figures, which "
+            "use roberta-large. Compare it between runs, not against a paper.\n"
+        )
+
     REPORT_PATH.write_text(
         "# Answer quality\n\n"
+        "## Judged against the retrieved context\n\n"
         "| Metric | Value |\n|---|---|\n"
-        f"{rows}\n\n"
+        f"{_rows(METRIC_NAMES, means)}\n"
+        f"{reference_section}\n"
         f"Backend: {backend}. Questions: {n}.\n\n"
         "Retrieval quality is measured separately by `python -m evals.cli run`; "
         "check it first, since missing context shows up here as low faithfulness.\n",
@@ -168,13 +225,46 @@ async def main(args) -> int:
         run_config=RunConfig(max_workers=args.workers, max_wait=180, timeout=180),
     )
 
-    push_scores(get_client(), result.scores, results)
+    client = get_client()
+    push_scores(client, result.scores, results)
 
     means = {name: safe_mean(result[name]) for name in METRIC_NAMES}
     for name, value in means.items():
-        print(f"{name.replace('_', ' ').title():<20} {value:.3f}")
+        print(f"{name.replace('_', ' ').title():<20} {_fmt(value)}")
 
-    print(f"Report written to {write_report(means, args.backend, len(results))}")
+    # Reference-based scoring is separate from the judges above and cheap by
+    # comparison: no LLM call, one batched pass through the local encoder.
+    reference_rows = score_answers(
+        [r["answer"] for r in results],
+        [r["ground_truth_answer"] for r in results],
+        with_bertscore=not args.no_bertscore,
+    )
+    n_referenced = sum(
+        1 for r in results if (r["ground_truth_answer"] or "").strip()
+    )
+    reference_means = mean_metrics(reference_rows)
+    if n_referenced:
+        push_reference_scores(client, reference_rows, results)
+        print()
+        for name in REFERENCE_METRIC_NAMES:
+            print(f"{name.replace('_', ' ').title():<20} {_fmt(reference_means.get(name))}")
+        if n_referenced < len(results):
+            print(
+                f"({n_referenced} of {len(results)} questions have a reference "
+                "answer; the rest are skipped rather than scored zero.)"
+            )
+    else:
+        print("\nNo question has a reference answer; skipping ROUGE and BERTScore.")
+
+    try:
+        client.flush()
+    except Exception:
+        pass
+
+    print(
+        "Report written to "
+        f"{write_report(means, reference_means, args.backend, len(results), n_referenced)}"
+    )
     return 0
 
 
@@ -190,6 +280,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--backend", choices=("local", "openai"), default="local")
     parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument(
+        "--no-bertscore",
+        action="store_true",
+        help="skip BERTScore and report ROUGE only (avoids loading the encoder)",
+    )
     return parser
 
 
