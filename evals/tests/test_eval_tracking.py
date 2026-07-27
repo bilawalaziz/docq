@@ -54,23 +54,34 @@ def make_comparison(**kwargs):
 
 
 @pytest.fixture(scope="module")
-def tracking_uri(tmp_path_factory):
+def tracking(tmp_path_factory):
     """One backend for the module: creating the schema costs ~15s per database."""
-    return f"sqlite:///{tmp_path_factory.mktemp('mlflow') / 'mlflow.db'}"
+    root = tmp_path_factory.mktemp("mlflow")
+    return f"sqlite:///{root / 'mlflow.db'}", root / "artifacts"
 
 
 @pytest.fixture
-def store(tracking_uri, request):
+def store(tracking, request):
     """Log a comparison into this test's own experiment, and query it back."""
+    tracking_uri, artifact_root = tracking
 
     def log(comparison, configs=None):
+        client = mlflow.MlflowClient(tracking_uri=tracking_uri)
+        # Created up front with an explicit artifact location. A sqlite backend
+        # defaults its artifact root to ./mlruns relative to the working
+        # directory, so without this the suite writes hundreds of files into
+        # the repo every time it runs.
+        client.create_experiment(
+            request.node.name,
+            artifact_location=(artifact_root / request.node.name).as_uri(),
+        )
         run_id = log_comparison(
             comparison,
             configs,
             experiment=request.node.name,
             tracking_uri=tracking_uri,
         )
-        return run_id, mlflow.MlflowClient(tracking_uri=tracking_uri)
+        return run_id, client
 
     return log
 
