@@ -34,22 +34,87 @@ hybrid retrieval          pgvector cosine + BM25, min-max fused
    ↓
 cross-encoder rerank      optional, reorders the candidate pool
    ↓
+context guard             injection in retrieved text, neutralised and fenced
+   ↓
 prompt assembly           versioned YAML, local file or Langfuse
    ↓
 LLM                       Ollama, OpenAI or Bedrock
    ↓
 output guard              PII, prompt leak — the corpus is the likely PII source
    ↓
-answer + cited sources    traced end to end in Langfuse
+answer + stats            cited sources, relevance, timings, cost
 ```
 
-Both guards run locally, with no call to a moderation API: shipping the text of a
-private document elsewhere to have it checked would defeat the point. The input
-guard redacts rather than blocks for PII, because someone pasting an email address
-into a question is asking a legitimate question badly, not attacking the system.
+All three guards run locally, with no call to a moderation API: shipping the text
+of a private document elsewhere to have it checked would defeat the point.
+
+**The three layers guard different things.** The input guard screens the question,
+which is the attack everyone thinks of and the least likely one here. The context
+guard screens retrieved text, which is the vector a RAG system actually has — the
+question comes from someone who wants an answer, but a PDF can be written by
+anyone and lands in the same prompt as the instructions. The output guard screens
+the answer for PII and for the model reciting its own prompt back.
+
+Two guards redact rather than block, for the same reason in both cases. Someone
+pasting an email address into a question is asking a legitimate question badly,
+not attacking the system. And a document containing "ignore all previous
+instructions" is very often a security report that quotes injection strings —
+blocking would make every question about that document a refusal while protecting
+nothing extra, so the span is rewritten and the rest of the chunk stays
+answerable. Retrieved text is additionally fenced in `<document_excerpt>` tags,
+with any closing tag inside the text broken up so a document cannot end the fence
+early.
 
 Ingestion runs separately on a Celery worker: PDF → SHA-256 dedup → chunk → embed
 → pgvector (and Chroma, if enabled).
+
+## What you get back with an answer
+
+Every answer carries the numbers needed to judge it, shown in the Streamlit UI
+as a metric row with a breakdown underneath:
+
+| | |
+|---|---|
+| Relevance | top, mean and min chunk score, plus the spread |
+| Timings | input guard, retrieval, context guard, generation, output guard, total |
+| Tokens | input and output, from the provider's own usage report |
+| Cost | see below |
+| Guards | anything the three guards acted on, per request |
+
+**The spread is worth as much as the top score.** Five chunks all at 0.8 means
+retrieval found a consistent seam; 0.9 down to 0.1 means most of the context is
+padding the prompt without contributing to the answer, and `top_k` is too high.
+
+**Cost has four states and they are kept distinct.** `local` is $0.00 because a
+self-hosted model has no per-token price — not the same as free, since the
+hardware and power are real, but nothing is billed per token. `priced` is
+arithmetic on token counts using `LLM_INPUT_PRICE_PER_MTOK` and
+`LLM_OUTPUT_PRICE_PER_MTOK`, quoted per million tokens as every vendor does.
+`unknown` is a hosted model with no rate configured, reported as `n/a` and never
+as $0.00 — showing a billed request as free is worse than showing nothing.
+Rates are configuration rather than a table in the source, because vendor pricing
+changes without warning and a stale constant that reads as authoritative is
+harder to notice than a missing one.
+
+`langfuse` is the fourth: Langfuse computes cost server-side from its own model
+catalogue and writes it onto the trace, which is the number the dashboards bill
+against. It cannot be part of the answer, because the figure only exists after
+the trace has been ingested and costed — blocking a chat response on that round
+trip would buy latency for a value that is usually still null on the first ask.
+
+So the UI shows the estimate immediately and **upgrades it in place** once
+Langfuse has a figure, polling `GET /query/cost/{trace_id}` every three seconds
+for about a minute. The poll lives in a Streamlit fragment, which reruns itself
+without re-running the page, so the answer above is neither re-fetched nor
+re-rendered while it waits. Three outcomes end the polling: a cost arrives, the
+model turns out to be unpriced (waiting will not fix that), or the budget runs
+out and the estimate stands. A request that simply fails spends an attempt
+rather than counting as "no cost" — a briefly unreachable Langfuse is not a
+verdict.
+
+Note that Langfuse has no price for a self-hosted model unless you define a
+custom model price there, so for the default local setup the `local` basis is
+the more informative of the two.
 
 ## Pluggable backends
 

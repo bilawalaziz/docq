@@ -5,6 +5,11 @@ import uuid
 import requests
 import streamlit as st
 
+# Sibling import, not `from frontend import ...`: the image copies the contents
+# of frontend/ to /app and runs `streamlit run app.py`, so there is no
+# `frontend` package at runtime.
+import cost_poll
+
 API_BASE = os.getenv("API_URL", "http://localhost:8000")
 REQUEST_TIMEOUT = float(os.getenv("API_TIMEOUT", "300"))
 
@@ -45,6 +50,216 @@ def fetch_documents() -> list[dict]:
         return response.json() if response.status_code == 200 else []
     except requests.RequestException:
         return []
+
+
+def _fmt_cost(cost: dict) -> tuple[str, str]:
+    """Cost as a display value and the caveat that goes under it.
+
+    An unpriced hosted model shows "n/a", never "$0.00" — a request that was
+    billed and a request that was free must not look the same.
+    """
+    basis = cost.get("basis", "unknown")
+    usd = cost.get("usd")
+    if basis == "local":
+        return "$0.00", "self-hosted, no per-token price"
+    if usd is None:
+        return "n/a", "no rate configured for this model"
+    # A single question against a cheap model lands well below a tenth of a
+    # cent; four decimal places would round most real answers to $0.0000.
+    places = 6 if 0 < usd < 0.001 else 4
+    note = (
+        "billed by Langfuse" if basis == "langfuse" else "estimated from token counts"
+    )
+    return f"${usd:.{places}f}", note
+
+
+# Langfuse costs a trace asynchronously after ingesting it, so the figure does
+# not exist when the answer arrives. Rather than make the user click for it,
+# poll until it lands and give up after roughly a minute — long enough for a
+# healthy ingest, short enough not to hammer a Langfuse that is switched off.
+COST_POLL_INTERVAL_SECONDS = 3
+COST_POLL_ATTEMPTS = 20
+
+
+def _poll_billed_cost(trace_id: str) -> dict:
+    """Advance one polling step for this trace, returning what is known so far.
+
+    State is kept per trace in the session so each poll resumes rather than
+    restarting the attempt count.
+    """
+    tracker = st.session_state.setdefault("billed_cost", {})
+    entry = tracker.setdefault(trace_id, cost_poll.new_entry())
+    if entry["status"] != cost_poll.WAITING:
+        return entry
+
+    try:
+        response = api_get(f"/query/cost/{trace_id}")
+        payload = response.json() if response.status_code == 200 else None
+    except requests.RequestException:
+        # A transient failure is not a verdict; it spends an attempt and
+        # leaves the rest.
+        payload = None
+
+    entry = cost_poll.advance(entry, payload, COST_POLL_ATTEMPTS)
+    tracker[trace_id] = entry
+    return entry
+
+
+@st.fragment(run_every=COST_POLL_INTERVAL_SECONDS)
+def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -> None:
+    """The metric row, which upgrades its cost as soon as Langfuse has one.
+
+    A fragment reruns itself without re-running the page, so the answer above
+    is neither re-fetched nor re-rendered while this waits. Once the value
+    settles the polling stops, though the fragment keeps ticking — the
+    interval is fixed when the fragment is defined.
+    """
+    trace_id = result.get("trace_id")
+    cost = stats.get("cost", {})
+    note_suffix = ""
+
+    if trace_id:
+        entry = _poll_billed_cost(trace_id)
+        status = entry["status"]
+        if status == cost_poll.RESOLVED:
+            # Langfuse's figure is what the dashboards bill against, so it
+            # replaces the estimate rather than sitting beside it.
+            cost = {"usd": entry["usd"], "basis": "langfuse"}
+        elif status == cost_poll.WAITING:
+            note_suffix = (
+                f" · waiting on Langfuse ({entry['attempts']}/{COST_POLL_ATTEMPTS})"
+            )
+        elif status == cost_poll.NOT_PRICED:
+            note_suffix = " · Langfuse has no price for this model"
+        elif status == cost_poll.TIMEOUT:
+            note_suffix = " · Langfuse did not cost this trace in time"
+
+    cost_value, cost_note = _fmt_cost(cost)
+    top = retrieval.get("top_score")
+    mean = retrieval.get("mean_score")
+
+    columns = st.columns(4)
+    columns[0].metric(
+        "Top relevance",
+        f"{top:.2f}" if top is not None else "n/a",
+        help="Best chunk score. Comparable within a response and between runs "
+        "of the same retriever, not across retrievers.",
+    )
+    columns[1].metric(
+        "Mean relevance",
+        f"{mean:.2f}" if mean is not None else "n/a",
+        delta=(
+            f"spread {retrieval['score_spread']:.2f}"
+            if retrieval.get("score_spread") is not None
+            else None
+        ),
+        delta_color="off",
+        help="A wide spread means the lower-ranked chunks padded the prompt "
+        "without contributing much.",
+    )
+    columns[2].metric(
+        "Time",
+        f"{timings.get('total', result.get('processing_time_ms', 0)):.0f} ms",
+        help="End to end, including guards.",
+    )
+    columns[3].metric(
+        "Cost",
+        cost_value,
+        delta="billed" if cost.get("basis") == "langfuse" else None,
+        delta_color="off",
+        help=cost_note + note_suffix,
+    )
+
+
+def render_answer(result: dict) -> None:
+    """The answer, its stats and its sources."""
+    st.markdown("### Answer")
+    st.write(result["answer"])
+
+    render_stats(result)
+
+    sources = result.get("sources", [])
+    st.markdown(f"### Sources ({len(sources)})")
+    if not sources:
+        st.info("No relevant passages found in your documents.")
+        return
+    for index, source in enumerate(sources, start=1):
+        score = source["score"]
+        with st.expander(
+            f"{index}. {source['document_name']} — relevance {score:.2f}"
+        ):
+            st.progress(min(max(score, 0.0), 1.0))
+            st.text(source["text_preview"])
+
+
+def render_stats(result: dict) -> None:
+    """Retrieval, timing and cost for one answer."""
+    stats = result.get("stats") or {}
+    if not stats:
+        st.caption(f"Answered in {result.get('processing_time_ms', 0):.0f} ms")
+        return
+
+    retrieval = stats.get("retrieval", {})
+    tokens = stats.get("tokens", {})
+    timings = stats.get("timings_ms", {})
+
+    render_headline(result, stats, retrieval, timings)
+
+    with st.expander("Request detail"):
+        stage_names = {
+            "input_guard": "Input guard",
+            "retrieval": "Retrieval",
+            "context_guard": "Context guard",
+            "generation": "Generation",
+            "output_guard": "Output guard",
+            "total": "Total",
+        }
+        st.markdown("**Where the time went**")
+        st.dataframe(
+            [
+                {"Stage": stage_names.get(k, k), "ms": round(v, 1)}
+                for k, v in timings.items()
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Retrieval**")
+            st.write(
+                {
+                    "chunks": retrieval.get("chunks"),
+                    "documents": retrieval.get("documents"),
+                    "retriever": retrieval.get("retriever"),
+                    "reranker": retrieval.get("reranker"),
+                    "top / mean / min": " / ".join(
+                        f"{retrieval[key]:.3f}" if retrieval.get(key) is not None else "n/a"
+                        for key in ("top_score", "mean_score", "min_score")
+                    ),
+                }
+            )
+        with right:
+            model = stats.get("model", {})
+            st.markdown("**Model and tokens**")
+            st.write(
+                {
+                    "provider": model.get("provider"),
+                    "model": model.get("name"),
+                    "input tokens": tokens.get("input"),
+                    "output tokens": tokens.get("output"),
+                    "cost basis": stats.get("cost", {}).get("basis"),
+                }
+            )
+
+        trace_id = result.get("trace_id")
+        if trace_id:
+            st.caption(f"Langfuse trace `{trace_id}`")
+
+    guards = stats.get("guards", {})
+    flagged = [v for key in ("input", "context", "output") for v in guards.get(key, [])]
+    if flagged:
+        st.warning("Guardrails acted on this request:\n\n" + "\n".join(f"- {v}" for v in flagged))
 
 
 st.title("📄 DocQ – Ask Your Documents")
@@ -221,29 +436,21 @@ with tab_ask:
                 response = api_post("/query", json=payload, headers=HEADERS)
 
             if response.status_code == 200:
-                result = response.json()
-
-                st.markdown("### Answer")
-                st.write(result["answer"])
-
-                sources = result.get("sources", [])
-                st.markdown(f"### Sources ({len(sources)})")
-                if sources:
-                    for index, source in enumerate(sources, start=1):
-                        score = source["score"]
-                        with st.expander(
-                            f"{index}. {source['document_name']} — relevance {score:.2f}"
-                        ):
-                            st.progress(min(max(score, 0.0), 1.0))
-                            st.text(source["text_preview"])
-                else:
-                    st.info("No relevant passages found in your documents.")
-
-                st.caption(f"Answered in {result['processing_time_ms']:.0f} ms")
+                # Held in session state rather than rendered straight from the
+                # response: the cost poller triggers reruns, and an answer that
+                # only exists inside the submit branch would vanish on the
+                # first one.
+                st.session_state.last_answer = response.json()
             else:
+                st.session_state.pop("last_answer", None)
                 st.error(f"Query failed: {response.text}")
         except requests.RequestException as exc:
+            st.session_state.pop("last_answer", None)
             st.error(f"Could not reach the API at {API_BASE}: {exc}")
+
+    answer = st.session_state.get("last_answer")
+    if answer:
+        render_answer(answer)
 
 with tab_library:
     if not documents:
