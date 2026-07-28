@@ -187,6 +187,40 @@ value above zero is a regression, not a saving. The recommendation is the
 highest threshold with no false abstentions that holds recall, or an explicit
 "leave it at 0.0" when no threshold clears both bars.
 
+#### What the sweep said here
+
+Run against this repo's golden set — 13 labelled queries over 295 chunks in 4
+documents — at `top_k=5` with the MiniLM cross-encoder:
+
+| threshold | kept | dropped | recall | false abstentions | prompt tokens saved |
+|---|---|---|---|---|---|
+| 0.00 | 65 | 0 | 1.000 | 0 | 0 |
+| 0.50 | 41 | 24 | 1.000 | 0 | 5,751 |
+| 0.90 | 33 | 32 | 1.000 | 0 | 7,641 |
+| 0.95 | 30 | 35 | 1.000 | 0 | 8,361 |
+| 0.98 | 23 | 42 | **0.800** | **2** | 13,660 |
+| 0.995 | 13 | 52 | 0.700 | 3 | 17,242 |
+
+The sweep recommends 0.95 — the highest threshold that costs no recall. **This
+deployment runs 0.9 instead**, and the gap is the point: recall is intact at
+0.95 and broken at 0.98, so 0.95 sits directly on a cliff located by 13 queries,
+which is fewer than the 30 `evals.cli inspect` asks for before it will call a
+difference meaningful. 0.9 keeps 91% of the token saving with a real gap to the
+edge. In logit terms the two are further apart than they look: 0.9 is a
+cross-encoder logit of ~2.2 and 0.98 is ~3.9.
+
+Two things this sweep cannot tell you. Every golden query is answerable from the
+corpus, so the `abstain` column only ever counts *mistakes* — it says nothing
+about whether the cutoff correctly abstains on a question the corpus cannot
+answer, which is the behaviour the feature exists for. And a threshold measured
+with a reranker does not transfer to one without: `relevance` is a calibrated
+probability in the first case and a raw cosine in the second.
+
+`CONFIDENCE_MIN_RELEVANCE` therefore still **ships at `0.0`**. A number fitted to
+four documents is a setting for this deployment, not a default for anyone
+else's; set it in your own environment after running the sweep against your own
+corpus.
+
 ### Semantic cache
 
 Off by default; set `SEMANTIC_CACHE_ENABLED=true`.
