@@ -65,9 +65,12 @@ class Settings(BaseSettings):
     # default. It cannot empty the result set.
     confidence_relative_floor: float = 0.1
     # The absolute floor is the one that makes the system abstain, and the right
-    # value depends on the corpus and on whether a reranker is running. Left off
-    # until it has been calibrated: `python -m evals.cli cutoff` sweeps it
-    # against the labelled set and prints the recall given up at each setting.
+    # value depends on the corpus and on whether a reranker is running:
+    # `python -m evals.cli cutoff` sweeps it against the labelled set and prints
+    # the recall given up at each setting. It stays 0.0 here even though that
+    # sweep has been run — the answer it gave (see the README) was fitted to four
+    # documents and 13 queries, which makes it a setting for one deployment
+    # rather than a default to ship to every other one.
     confidence_min_relevance: float = 0.0
     # 0 = no cap beyond top_k.
     confidence_max_chunks: int = 0
