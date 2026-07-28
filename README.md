@@ -189,32 +189,45 @@ highest threshold with no false abstentions that holds recall, or an explicit
 
 #### What the sweep said here
 
-Run against this repo's golden set — 13 labelled queries over 295 chunks in 4
+Run against this repo's golden set — 68 labelled queries over 295 chunks in 4
 documents — at `top_k=5` with the MiniLM cross-encoder:
 
 | threshold | kept | dropped | recall | false abstentions | prompt tokens saved |
 |---|---|---|---|---|---|
-| 0.00 | 65 | 0 | 1.000 | 0 | 0 |
-| 0.50 | 41 | 24 | 1.000 | 0 | 5,751 |
-| 0.90 | 33 | 32 | 1.000 | 0 | 7,641 |
-| 0.95 | 30 | 35 | 1.000 | 0 | 8,361 |
-| 0.98 | 23 | 42 | **0.800** | **2** | 13,660 |
-| 0.995 | 13 | 52 | 0.700 | 3 | 17,242 |
+| 0.00 | 340 | 0 | 1.000 | 0 | 0 |
+| 0.10 | 287 | 53 | 1.000 | 0 | 12,804 |
+| 0.50 | 257 | 83 | 1.000 | 0 | 20,004 |
+| 0.80 | 220 | 120 | **0.984** | **1** | 30,063 |
+| 0.95 | 180 | 160 | 0.984 | 1 | 39,614 |
+| 0.99 | 104 | 236 | 0.869 | 6 | 63,833 |
 
-The sweep recommends 0.95 — the highest threshold that costs no recall. **This
-deployment runs 0.9 instead**, and the gap is the point: recall is intact at
-0.95 and broken at 0.98, so 0.95 sits directly on a cliff located by 13 queries,
-which is fewer than the 30 `evals.cli inspect` asks for before it will call a
-difference meaningful. 0.9 keeps 91% of the token saving with a real gap to the
-edge. In logit terms the two are further apart than they look: 0.9 is a
-cross-encoder logit of ~2.2 and 0.98 is ~3.9.
+Recall is intact at 0.5 and breaks at 0.8, so **this deployment runs 0.5** — a
+quarter of the retrieved chunks dropped before they are paid for, and no query
+where retrieval found a relevant chunk loses it.
 
-Two things this sweep cannot tell you. Every golden query is answerable from the
-corpus, so the `abstain` column only ever counts *mistakes* — it says nothing
-about whether the cutoff correctly abstains on a question the corpus cannot
-answer, which is the behaviour the feature exists for. And a threshold measured
-with a reranker does not transfer to one without: `relevance` is a calibrated
-probability in the first case and a raw cosine in the second.
+##### Why the golden set had to grow first
+
+The same sweep was run earlier against a 13-query set. It put the cliff at 0.98
+and recommended 0.95; the value chosen then was 0.9, one step back from what
+looked like the edge. **On 68 queries the real cliff is 0.8, so 0.9 was above
+it** — it would have discarded a chunk retrieval had correctly found, in the one
+case out of 68 that the smaller set happened not to contain.
+
+That is the argument for the sample size, and it is stronger than "the estimate
+was noisy". A small labelled set does not scatter the answer symmetrically
+around the truth. It systematically flatters the threshold, because a false
+abstention can only be observed on a query that is *in* the set: every query you
+did not write is a failure you cannot see, so the measured cliff sits at or
+above the real one and never below it. Calibrating on 13 queries was not a
+rougher version of calibrating on 68; it was biased towards the unsafe side.
+`evals.cli inspect` warns below 30 items for the same reason.
+
+Two things this sweep still cannot tell you. Every golden query is answerable
+from the corpus, so the `abstain` column only ever counts *mistakes* — it says
+nothing about whether the cutoff correctly abstains on a question the corpus
+cannot answer, which is the behaviour the feature exists for. And a threshold
+measured with a reranker does not transfer to one without: `relevance` is a
+calibrated probability in the first case and a raw cosine in the second.
 
 `CONFIDENCE_MIN_RELEVANCE` therefore still **ships at `0.0`**. A number fitted to
 four documents is a setting for this deployment, not a default for anyone
@@ -352,7 +365,7 @@ For Claude Desktop, in `claude_desktop_config.json`:
 Scored without an LLM in the loop, so it is fast and deterministic.
 
 ```bash
-python -m evals.cli generate --per-doc 4 --model mistral:latest   # build a golden set
+python -m evals.cli generate --per-doc 25 --model mistral:latest  # build a golden set
 python -m evals.cli inspect                                        # summarize it
 python -m evals.cli run --configs hybrid-pool-only,hybrid-minilm,hybrid-bge
 ```
@@ -362,12 +375,28 @@ comparison between configurations:
 
 | config | recall@5 | nDCG@5 | MRR | latency |
 |---|---|---|---|---|
-| hybrid-pool-only | 0.692 | 0.692 | 0.703 | 33 ms |
-| hybrid-minilm | 0.769 | 0.769 | 0.769 | 72 ms |
-| hybrid-bge | 0.769 | 0.741 | 0.731 | 356 ms |
-| hybrid-colbert | 0.769 | 0.769 | 0.769 | 6843 ms |
+| hybrid-pool-only | 0.897 | 0.799 | 0.766 | 40 ms |
+| hybrid-minilm | 0.882 | 0.859 | 0.853 | 96 ms |
+| hybrid-bge | 0.882 | 0.841 | 0.829 | 516 ms |
 
-*(13-question golden set; every difference here is within noise — see below.)*
+*(68-question golden set.)* The paired comparison is where the answer is:
+
+| metric | config | delta vs baseline | wins/losses | 95% interval |
+|---|---|---|---|---|
+| nDCG@5 | hybrid-minilm | +0.060 | 13 / 3 | [+0.011, +0.111] |
+| MRR | hybrid-minilm | +0.086 | 13 / 3 | [+0.025, +0.150] |
+| nDCG@5 | hybrid-bge | +0.043 | 12 / 6 | [-0.011, +0.094] *(inconclusive)* |
+| MRR | hybrid-bge | +0.063 | 12 / 6 | [-0.006, +0.127] *(inconclusive)* |
+
+**The MiniLM cross-encoder earns its 56ms**: its nDCG and MRR intervals both
+exclude zero, on 68 queries. BGE costs nine times the latency and its interval
+still spans zero — on this corpus it cannot be shown to help at all. Neither
+reranker moves recall@5, which is the expected shape: reranking reorders the
+candidate pool, it does not go and find anything new.
+
+On the 13-question set every one of these differences was inconclusive. The
+harness was right to say so, and the fix was more questions, not a better story
+about the same ones.
 
 Three decisions that make these numbers mean something:
 
@@ -418,6 +447,27 @@ phrases rather than words avoids penalising a question for naming its subject.
 
 Chunk ids are recorded alongside each question — without them there is no ground
 truth to score retrieval against.
+
+A question that points back at its source is dropped too: "what does the given
+passage say about X" cannot test retrieval, because answering it requires
+already knowing which passage was meant. That screen is two-tiered, and the
+second tier exists because the first was wrong. "The passage" is always a
+pointer. "The context" usually is not — *"what is a Skill in the context of
+Claude"* names its subject perfectly well — and only becomes one when a deictic
+qualifier attaches it to the source, as in *"the given context"*. Treating both
+groups alike either threw away good questions or kept unanswerable ones,
+depending on which way the list was drawn.
+
+**The current set is 68 questions, reviewed by hand on top of those automatic
+gates.** The gates cannot catch everything a 7B generator produces: a third of
+the drops were questions too generic for any single chunk to own, and another
+third were mangled proper nouns — "Cloud Code", "Clang", "Cloud Make" — where
+the model misheard the product it was reading about. `generator.review` in the
+dataset records the count and the reasons.
+
+Set size is not a detail here. See the cutoff calibration above for what
+13 questions got wrong that 68 got right, and why the error ran in the unsafe
+direction rather than merely being noisy.
 
 ### Answer quality
 
