@@ -81,18 +81,36 @@ class HybridRetriever:
             vector_rows = result.fetchall()
 
             # --- BM25 retrieval ---
+            # The cosine is selected here too, aliased to `score` so rows from
+            # either arm expose the same absolute relevance. Without it a chunk
+            # found only by BM25 would reach the confidence cutoff with no
+            # comparable signal at all. It costs one extra expression on a query
+            # that already returns every chunk and tokenises them all in Python.
             if filter_doc_ids:
                 bm25_sql = sql_text("""
-                    SELECT id, text, document_id
+                    SELECT id, text, document_id,
+                        1 - (embedding <=> (:embedding)::vector) AS score
                     FROM document_chunks
                     WHERE document_id = ANY(:filter_doc_ids)
                 """)
                 all_chunks = (
-                    await session.execute(bm25_sql, {"filter_doc_ids": filter_doc_ids})
+                    await session.execute(
+                        bm25_sql,
+                        {
+                            "filter_doc_ids": filter_doc_ids,
+                            "embedding": embedding_str,
+                        },
+                    )
                 ).fetchall()
             else:
-                bm25_sql = sql_text("SELECT id, text, document_id FROM document_chunks")
-                all_chunks = (await session.execute(bm25_sql)).fetchall()
+                bm25_sql = sql_text("""
+                    SELECT id, text, document_id,
+                        1 - (embedding <=> (:embedding)::vector) AS score
+                    FROM document_chunks
+                """)
+                all_chunks = (
+                    await session.execute(bm25_sql, {"embedding": embedding_str})
+                ).fetchall()
 
             if all_chunks:
                 tokenized = [row.text.split() for row in all_chunks]
@@ -138,7 +156,9 @@ class HybridRetriever:
         for chunk_id, score in combined.items():
             row = all_rows_map.get(chunk_id)
             if row:
-                candidate_chunks.append((chunk_id, row.text, row.document_id, score))
+                candidate_chunks.append(
+                    (chunk_id, row.text, row.document_id, score, row.score)
+                )
 
         # Sort by fused score descending
         candidate_chunks.sort(key=lambda x: x[3], reverse=True)
@@ -152,8 +172,9 @@ class HybridRetriever:
                     text=text,
                     score=score,
                     document_id=str(doc_id),
+                    relevance=cosine,
                 )
-                for cid, text, doc_id, score in candidate_chunks
+                for cid, text, doc_id, score, cosine in candidate_chunks
             ]
             # Rerank (blocking, run in thread)
             reranked = await asyncio.to_thread(
@@ -172,7 +193,7 @@ class HybridRetriever:
             # No reranker: just take top_k from the fused list
             final = candidate_chunks[:top_k]
             doc_map = await _fetch_document_names(
-                str(doc_id) for _, _, doc_id, _ in final
+                str(doc_id) for _, _, doc_id, _, _ in final
             )
             final_chunks = [
                 ChunkResult(
@@ -181,8 +202,11 @@ class HybridRetriever:
                     score=score,
                     document_id=str(doc_id),
                     document_name=doc_map.get(str(doc_id), "Unknown"),
+                    # The fused score is min-max normalised over the candidate
+                    # set; the cosine is not, and is what the cutoff reads.
+                    relevance=cosine,
                 )
-                for cid, text, doc_id, score in final
+                for cid, text, doc_id, score, cosine in final
             ]
 
         logger.info(

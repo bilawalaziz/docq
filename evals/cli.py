@@ -109,6 +109,73 @@ async def _run(args) -> int:
     return 0
 
 
+async def _cutoff(args) -> int:
+    """Sweep confidence thresholds against the labelled set.
+
+    Uses one retrieval configuration and reads each chunk's absolute relevance,
+    so the numbers describe the setup that will actually run in production. A
+    threshold calibrated against a reranked run does not transfer to an
+    unreranked one; the two signals are on different scales.
+    """
+    from evals.configs import build_retriever, resolve
+    from evals.corpus import RelevanceIndex, fetch_all_chunks
+    from evals.cutoff import QueryObservation, recommend, render, sweep
+    from evals.dataset import require_labeled
+    from evals.wrappers import disable_builtin_reranker
+
+    configs = resolve([args.config])
+    config = configs[0]
+    if config.requires_network and not args.allow_network:
+        print(
+            f"{config.name} needs network access; pass --allow-network.",
+            file=sys.stderr,
+        )
+        return 1
+
+    dataset = load_dataset(args.input)
+    items = require_labeled(dataset)
+    if not items:
+        print("No labelled items in the dataset.", file=sys.stderr)
+        return 1
+
+    # Same discipline as `run`: the retrievers rerank on their own via a module
+    # singleton, so leaving that on would rerank twice and calibrate against a
+    # configuration that never runs.
+    disable_builtin_reranker()
+
+    index = None
+    if not args.no_content_grouping:
+        index = RelevanceIndex.from_chunks(await fetch_all_chunks())
+    retriever = build_retriever(config, {})
+
+    observations = []
+    for item in items:
+        relevant = item.relevant_chunk_ids
+        if index is not None:
+            relevant = index.expand(relevant)
+        relevant = set(relevant)
+
+        chunks = await retriever.retrieve(item.question, top_k=args.top_k)
+        observations.append(
+            QueryObservation(
+                item_id=item.id,
+                relevances=[getattr(c, "relevance", None) for c in chunks],
+                is_relevant=[c.chunk_id.lower() in relevant for c in chunks],
+                chunk_chars=[len(c.text) for c in chunks],
+            )
+        )
+
+    thresholds = tuple(sorted({float(t) for t in args.thresholds.split(",") if t}))
+    rows = sweep(observations, thresholds)
+    best = recommend(rows, min_recall=args.min_recall)
+
+    print()
+    print(f"Confidence cutoff sweep — config {config.name!r}, top_k={args.top_k}")
+    print()
+    print(render(rows, best))
+    return 0
+
+
 async def _inspect(args) -> int:
     dataset = load_dataset(args.input)
     labeled = dataset.labeled_items
@@ -137,6 +204,7 @@ async def _inspect(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from evals.cutoff import DEFAULT_THRESHOLDS
     from evals.tracking import DEFAULT_EXPERIMENT, DEFAULT_TRACKING_URI
 
     parser = argparse.ArgumentParser(prog="evals", description=__doc__)
@@ -193,6 +261,33 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"MLflow tracking URI; defaults to $MLFLOW_TRACKING_URI or {DEFAULT_TRACKING_URI}",
     )
     run.set_defaults(func=_run)
+
+    cutoff = sub.add_parser(
+        "cutoff", help="calibrate the confidence threshold against the golden set"
+    )
+    cutoff.add_argument(
+        "--config",
+        default="hybrid-minilm",
+        help="retrieval configuration to calibrate for; a threshold measured "
+        "with a reranker does not transfer to one without",
+    )
+    cutoff.add_argument("--input", default=None, help="golden dataset path")
+    cutoff.add_argument("--top-k", type=int, default=5)
+    cutoff.add_argument(
+        "--thresholds",
+        default=",".join(str(t) for t in DEFAULT_THRESHOLDS),
+        help="comma-separated thresholds to try",
+    )
+    cutoff.add_argument(
+        "--min-recall",
+        type=float,
+        default=0.99,
+        help="recall the recommendation must retain, measured against what "
+        "retrieval returned",
+    )
+    cutoff.add_argument("--allow-network", action="store_true")
+    cutoff.add_argument("--no-content-grouping", action="store_true")
+    cutoff.set_defaults(func=_cutoff)
 
     inspect = sub.add_parser("inspect", help="summarize a golden set")
     inspect.add_argument("--input", default=None)

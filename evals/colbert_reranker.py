@@ -47,7 +47,10 @@ class ColbertReranker:
             return chunks
 
         # MaxSim scores are unbounded, but ChunkResult requires 0..1, so they are
-        # min-max normalized the same way the cross-encoder path does.
+        # min-max normalized the same way the cross-encoder path does. That
+        # destroys the absolute signal, so `relevance` is deliberately left as
+        # whatever retrieval set it to: a cosine that means something is better
+        # than a ColBERT score that has been normalised into meaninglessness.
         scores = [r["score"] for r in results]
         low, high = min(scores), max(scores)
         span = high - low

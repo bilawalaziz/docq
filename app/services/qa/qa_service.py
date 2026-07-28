@@ -8,14 +8,21 @@ from app.services.retrieval.base import ChunkResult
 from app.services.text_utils import clean_text
 from app.core.logging import get_logger
 
+from app.services.cache.semantic import SemanticCache, fingerprint, namespace_for
 from app.services.guardrails.base import Guard
 from app.services.guardrails.context_guards import fence
 from app.services.llm.base import LLMProvider
 from app.services.llm.pricing import estimate_cost
+from app.services.qa.confidence import ConfidenceFilter
 from app.services.qa.prompt_manager import PromptManager, PromptNotFound
 from app.services.qa.stats import Stopwatch, summarize_retrieval
 
 logger = get_logger(__name__)
+
+ABSTAIN_MESSAGE = (
+    "No passage in your documents was relevant enough to answer that. "
+    "Rather than guess from weak matches, no answer was generated."
+)
 
 
 class QAService:
@@ -30,6 +37,8 @@ class QAService:
         provider_name: str = "",
         input_price_per_mtok: float = 0.0,
         output_price_per_mtok: float = 0.0,
+        confidence_filter: ConfidenceFilter | None = None,
+        cache: SemanticCache | None = None,
     ):
         self.retriever = retriever
         self.prompt_manager = prompt_manager
@@ -40,6 +49,10 @@ class QAService:
         self.provider_name = provider_name
         self.input_price_per_mtok = input_price_per_mtok
         self.output_price_per_mtok = output_price_per_mtok
+        # A filter with no thresholds set still reports what it saw, so the
+        # stats are available before anything starts being dropped.
+        self.confidence_filter = confidence_filter or ConfidenceFilter()
+        self.cache = cache
 
     @observe
     async def answer_question(
@@ -52,6 +65,8 @@ class QAService:
         start = time.time()
         watch = Stopwatch()
         guard_violations = {"input": [], "context": [], "output": []}
+        cache_state = {"status": "disabled"}
+        cutoff = None
 
         # Screen the question before it becomes an embedding, a prompt and a
         # trace. Redactions apply to everything downstream.
@@ -76,9 +91,51 @@ class QAService:
                     "processing_time_ms": (time.time() - start) * 1000,
                     "blocked": True,
                     "violations": guarded.violations,
-                    "stats": self._stats(watch, start, [], {}, guard_violations),
+                    "stats": self._stats(
+                        watch, start, [], {}, guard_violations, cache_state, cutoff
+                    ),
                 }
             query = guarded.text
+
+        # The template is fetched before the cache is consulted because it is
+        # part of the cache key: editing the prompt has to invalidate answers
+        # produced by the old one.
+        template = self._get_template()
+        namespace = None
+
+        if self.cache is not None:
+            namespace = namespace_for(
+                model=self.llm_provider.model_name,
+                prompt_fingerprint=fingerprint(template.template),
+                top_k=top_k,
+                document_ids=document_ids,
+            )
+            stage = time.time()
+            hit = await self.cache.lookup(namespace, query)
+            watch.record("cache_lookup", stage, time.time())
+            if hit is not None:
+                logger.info(
+                    "semantic cache hit",
+                    extra={
+                        "similarity": hit.similarity,
+                        "age_seconds": hit.age_seconds,
+                    },
+                )
+                return {
+                    "answer": hit.answer,
+                    "sources": hit.sources,
+                    "processing_time_ms": (time.time() - start) * 1000,
+                    "stats": self._stats(
+                        watch,
+                        start,
+                        [],
+                        {},
+                        guard_violations,
+                        hit.as_dict(),
+                        cutoff,
+                    ),
+                }
+            cache_state = {"status": "miss"}
 
         # Retrieve
         stage = time.time()
@@ -91,8 +148,33 @@ class QAService:
                 "answer": "No relevant documents found.",
                 "sources": [],
                 "processing_time_ms": (time.time() - start) * 1000,
-                "stats": self._stats(watch, start, [], {}, guard_violations),
+                "stats": self._stats(
+                    watch, start, [], {}, guard_violations, cache_state, cutoff
+                ),
             }
+
+        # Drop weak candidates before they are paid for. Everything surviving
+        # here goes into the prompt and is billed per token.
+        stage = time.time()
+        cutoff = self.confidence_filter.apply(results)
+        watch.record("confidence", stage, time.time())
+        if cutoff.abstained:
+            logger.info(
+                "confidence cutoff abstained",
+                extra={
+                    "considered": cutoff.considered,
+                    "top_relevance": cutoff.top_relevance,
+                },
+            )
+            return {
+                "answer": ABSTAIN_MESSAGE,
+                "sources": [],
+                "processing_time_ms": (time.time() - start) * 1000,
+                "stats": self._stats(
+                    watch, start, [], {}, guard_violations, cache_state, cutoff
+                ),
+            }
+        results = cutoff.kept
 
         # Build context, screening each chunk on the way in. Retrieved text is
         # the injection vector the input guard cannot see.
@@ -101,7 +183,7 @@ class QAService:
         watch.record("context_guard", stage, time.time())
         guard_violations["context"] = context_violations
 
-        prompt_text, langfuse_prompt = self._build_prompt(query, context)
+        prompt_text, langfuse_prompt = self._render_prompt(template, query, context)
 
         stage = time.time()
         answer, usage = await self._call_llm(
@@ -138,19 +220,54 @@ class QAService:
                     "blocked": True,
                     "violations": guarded.violations,
                     "stats": self._stats(
-                        watch, start, results, usage, guard_violations
+                        watch,
+                        start,
+                        results,
+                        usage,
+                        guard_violations,
+                        cache_state,
+                        cutoff,
                     ),
                 }
             answer = guarded.text
 
+        answer = answer.strip()
+        sources = self._prepare_sources(results)
+        stats = self._stats(
+            watch, start, results, usage, guard_violations, cache_state, cutoff
+        )
+
+        # Only a clean answer is worth remembering. A guard-blocked or errored
+        # response is not a cheaper version of a good one, and storing it would
+        # keep serving the failure for the rest of the TTL.
+        if self.cache is not None and namespace is not None:
+            await self.cache.remember(
+                namespace=namespace,
+                question=query,
+                answer=answer,
+                sources=sources,
+                tokens=stats["tokens"]["total"],
+                usd=stats["cost"]["usd"],
+                cost_basis=stats["cost"]["basis"],
+            )
+
         return {
-            "answer": answer.strip(),
-            "sources": self._prepare_sources(results),
+            "answer": answer,
+            "sources": sources,
             "processing_time_ms": (time.time() - start) * 1000,
-            "stats": self._stats(watch, start, results, usage, guard_violations),
+            "stats": stats,
         }
 
-    def _stats(self, watch, start, chunks, usage, guard_violations) -> dict:
+    def _stats(
+        self,
+        watch,
+        start,
+        chunks,
+        usage,
+        guard_violations,
+        cache_state=None,
+        cutoff=None,
+    ) -> dict:
         input_tokens = (usage or {}).get("input", 0)
         output_tokens = (usage or {}).get("output", 0)
         cost = estimate_cost(
@@ -178,6 +295,8 @@ class QAService:
                 "name": self.llm_provider.model_name,
             },
             "guards": guard_violations,
+            "cache": cache_state or {"status": "disabled"},
+            "confidence": cutoff.as_dict() if cutoff is not None else None,
         }
 
     @observe
@@ -219,12 +338,17 @@ class QAService:
         results = await self.retriever.retrieve(
             query, top_k=top_k, filter_doc_ids=document_ids
         )
+        # The same cutoff applies here. A caller that is itself a model pays for
+        # every chunk it is handed, so passing back passages retrieval judged
+        # irrelevant just moves the waste one process along.
+        results = self.confidence_filter.apply(results).kept
 
         return {
             "chunks": [
                 {
                     "chunk_id": c.chunk_id,
                     "score": c.score,
+                    "relevance": c.relevance,
                     "document_id": c.document_id,
                     "document_name": c.document_name,
                     # Full text, not the 300-char preview the answer path
@@ -269,15 +393,27 @@ class QAService:
             parts.append(f"[Source: chunk {chunk.chunk_id}]\n{fence(text)}")
         return "\n\n".join(parts), violations
 
-    def _build_prompt(self, query: str, context: str) -> tuple[str, Optional[object]]:
-        """get prompt template and formulate user prompt"""
+    def _get_template(self) -> PromptTemplate:
+        """Fetch the prompt template.
+
+        Split from rendering because the template's text is part of the
+        semantic cache key, which has to be computed before retrieval runs.
+        """
         try:
-            template: PromptTemplate = self.prompt_manager.get_prompt("qa-default")
+            return self.prompt_manager.get_prompt("qa-default")
         except PromptNotFound:
             logger.warning("prompt not found")
-            template = self.prompt_manager.get_prompt("qa-default")
+            return self.prompt_manager.get_prompt("qa-default")
+
+    def _render_prompt(
+        self, template: PromptTemplate, query: str, context: str
+    ) -> tuple[str, Optional[object]]:
         langfuse_prompt = template.metadata.get("lf_prompt", None)
         return template.format(context=context, query=query), langfuse_prompt
+
+    def _build_prompt(self, query: str, context: str) -> tuple[str, Optional[object]]:
+        """get prompt template and formulate user prompt"""
+        return self._render_prompt(self._get_template(), query, context)
 
     async def _call_llm(
         self,
@@ -328,6 +464,7 @@ class QAService:
             {
                 "chunk_id": c.chunk_id,
                 "score": c.score,
+                "relevance": c.relevance,
                 "document_name": c.document_name,
                 "text_preview": clean_text(c.text)[:300],
             }

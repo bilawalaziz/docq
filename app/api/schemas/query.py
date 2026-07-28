@@ -21,7 +21,18 @@ class QueryRequest(BaseModel):
 
 class SourceChunk(BaseModel):
     chunk_id: UUID
-    score: float = Field(..., ge=0.0, le=1.0)
+    score: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Rank position within this response, min-max normalised. "
+        "Not comparable between queries.",
+    )
+    relevance: Optional[float] = Field(
+        None,
+        description="Absolute relevance, comparable across queries. None when "
+        "the retriever could not supply one.",
+    )
     document_name: str = Field(..., max_length=300)
     text_preview: str = Field(..., max_length=300)
 
@@ -73,13 +84,87 @@ class GuardStats(BaseModel):
     output: list[str] = Field(default_factory=list)
 
 
+class ConfidenceStats(BaseModel):
+    enabled: bool = False
+    considered: int = 0
+    kept: int = 0
+    dropped: int = 0
+    dropped_below_floor: int = Field(
+        0, description="Below the absolute relevance floor."
+    )
+    dropped_below_relative: int = Field(
+        0, description="Too far below the best chunk in this result set."
+    )
+    unscored: int = Field(
+        0,
+        description="Chunks with no absolute relevance available. Always kept: "
+        "unknown is not the same as irrelevant.",
+    )
+    top_relevance: Optional[float] = Field(
+        None,
+        description="Best absolute relevance among the candidates. Unlike "
+        "score, this is comparable across queries.",
+    )
+    abstained: bool = Field(
+        False,
+        description="True when nothing cleared the floor and no generation was "
+        "attempted.",
+    )
+
+
+class CacheStats(BaseModel):
+    status: str = Field(
+        "disabled", description="hit, miss, or disabled for this request."
+    )
+    similarity: Optional[float] = Field(
+        None, description="Cosine similarity to the cached question, on a hit."
+    )
+    age_seconds: Optional[float] = None
+    matched_question: Optional[str] = Field(
+        None,
+        description="The question whose answer was reused. Shown so a wrong "
+        "match is visible rather than silent.",
+    )
+    tokens_avoided: int = 0
+    usd_avoided: Optional[float] = None
+    cost_basis: Optional[str] = None
+
+
 class QueryStats(BaseModel):
     timings_ms: dict[str, float] = Field(default_factory=dict)
+    # On a cache hit nothing is retrieved, so these are the zero values even
+    # though the response carries the original answer's sources.
     retrieval: RetrievalStats = Field(default_factory=RetrievalStats)
     tokens: TokenStats = Field(default_factory=TokenStats)
     cost: CostStats = Field(default_factory=CostStats)
     model: ModelStats = Field(default_factory=ModelStats)
     guards: GuardStats = Field(default_factory=GuardStats)
+    cache: CacheStats = Field(default_factory=CacheStats)
+    confidence: Optional[ConfidenceStats] = Field(
+        None, description="Absent when the request never reached retrieval."
+    )
+
+
+class CacheSummary(BaseModel):
+    hits: int = 0
+    misses: int = 0
+    lookups: int = 0
+    hit_rate: Optional[float] = Field(
+        None, description="None rather than 0.0 before any lookup has happened."
+    )
+    tokens_avoided: int = 0
+    usd_avoided: float = 0.0
+    priced_hits: int = Field(
+        0, description="Hits whose original generation had a known price."
+    )
+    unpriced_hits: int = Field(
+        0,
+        description="Hits that saved tokens and latency but no money — a "
+        "self-hosted model, or a hosted one with no rate configured.",
+    )
+    threshold: float = 0.95
+    ttl_seconds: float = 3600.0
+    enabled: bool = True
 
 
 class QueryResponse(BaseModel):
@@ -117,6 +202,7 @@ class SearchRequest(BaseModel):
 class RetrievedChunk(BaseModel):
     chunk_id: UUID
     score: float
+    relevance: Optional[float] = None
     document_id: UUID
     document_name: str = Field("", max_length=300)
     text: str = Field(..., description="Full chunk text, not a preview.")
