@@ -389,8 +389,9 @@ comparison between configurations:
 | MRR | hybrid-bge | +0.063 | 12 / 6 | [-0.006, +0.127] *(inconclusive)* |
 
 **The MiniLM cross-encoder earns its 56ms**: its nDCG and MRR intervals both
-exclude zero, on 68 queries. BGE costs nine times the latency and its interval
-still spans zero — on this corpus it cannot be shown to help at all. Neither
+exclude zero, on 68 queries. BGE adds 476ms — eight and a half times as much —
+and its interval still spans zero, so on this corpus it cannot be shown to help
+at all. Neither
 reranker moves recall@5, which is the expected shape: reranking reorders the
 candidate pool, it does not go and find anything new.
 
