@@ -133,7 +133,7 @@ python -m evals.cli run --configs hybrid-pool-only,hybrid-minilm,hybrid-bge
   Guardrails, FastMCP, AWS Bedrock, Pydantic AI) that is **not yet implemented** in this repo.
   Don't assume any of those exist — grep before referencing or building on top of them.
 
-## Rules
+## Rules — this repo
 
 - Never touch `.venv/`, `hf_cache/`, or `uploads/` — these are local caches/runtime data, not
   source.
@@ -141,3 +141,55 @@ python -m evals.cli run --configs hybrid-pool-only,hybrid-minilm,hybrid-bge
 - Treat `pgdata`, `clickhouse_data`, and `minio_data` Docker volumes as production-like data —
   destructive operations (`docker compose down -v`, manual `DROP`/`TRUNCATE`) require explicit
   user confirmation first.
+- `.env.example` is **gitignored** here. Changes to it are local-only and reach nobody else —
+  if a new setting matters, document it in this file or the README instead.
+
+## Rules — all repos in this account
+
+Standing decisions. Not defaults to weigh — they hold until the user changes them.
+
+**Decide, don't ask.** Pick the best option and proceed; branch locally and work there. State
+the choice and the assumption in your report. Stop and ask **only** for: deleting a repo,
+branch, or file; anything destroying history or uncommitted work; irreversible external
+disclosure. When creating a remote, default private.
+
+**Never destroy.** Archive or unpin, never delete. No force-push to a shared branch, no
+`reset --hard` over uncommitted work, no rewriting published history.
+
+**Commit identity** is `bilawalaziz` / `23324237+bilawalaziz@users.noreply.github.com`, set
+**per-repo, never `--global`**. **Never write a `Co-Authored-By: Claude` trailer** — 74 such
+commits were stripped across four repos on 2026-07-28 and all four force-pushed; merged PRs
+still point at dead SHAs.
+
+**Commit early, and keep every commit green.** Commit as soon as a coherent unit works. Green
+at *every* point on the branch, not by its end — never commit a broken intermediate to fix in
+the next commit. Suite and linter before **each** commit, not before the PR. A message
+describing work the code doesn't do yet is a broken commit even if tests pass. If tests fail,
+say so with the output; never report an unfinished step as done.
+
+**Reproduce CI locally before pushing.** A red remote after a push is a rule violation, not bad
+luck. This repo's [CI](.github/workflows/) is:
+
+```bash
+uv sync --all-extras --dev
+uv run ruff check .
+uv run pytest
+```
+
+(`.venv/bin/python -m pytest` also works — ~430 tests, ~30s. Langfuse span-export errors in the
+output are the local stack being down, not test failures.)
+
+**Diverge, never overwrite.** Any chance of mismatch → branch off and continue there. Never
+resolve a conflict by discarding the other side. Suspect drift → diff local against remote
+first; **local is the source of truth** on this machine. Keep the divergent branch and report
+what diverged.
+
+**PR flow.** One PR per repo, never straight to `main`. **Merge commits, not squash**, so the
+split history survives. Merge this repo **before** the portfolio page describing it — the site
+documents what the code contains. Branch off `main` after the previous merge, never a stale base.
+
+**If a page claims more than the code does, build it** — don't strip the claim. Genuinely
+unbuilt work goes in an explicit "Planned" section plus a tracked task.
+
+**Untracked scratch files** in the working tree (`TODO.md`, `runit.py`, `error.md`, …) are the
+user's own work. Leave them; never commit them.
