@@ -41,10 +41,24 @@ _WORD = re.compile(r"[a-z0-9]+")
 
 # A question pointing at "the document" is unanswerable without already knowing
 # which document, so it cannot test retrieval.
+#
+# Two tiers, because the same word is referential or not depending on what
+# precedes it. "The passage" is always a pointer back at the source. "The
+# context" usually is not — "a Skill in the context of Claude" names its subject
+# — and only becomes one when a deictic qualifier is attached, as in "the given
+# context". Treating the second group like the first threw away good questions;
+# ignoring it kept "in the provided conversation", which retrieval cannot answer
+# because the conversation was never named.
+_DEICTIC = r"(?:given|provided|following|above|preceding|attached|accompanying)"
 _REFERENTIAL = re.compile(
-    r"\b(?:th(?:is|ese|ose|e)\s+"
-    r"(?:passage|text|document|report|article|articles|excerpt|chapter|section|page)s?"
-    r"|the\s+author)\b",
+    # Pointers at the source itself, qualified or not.
+    rf"\bth(?:is|ese|ose|e)\s+(?:{_DEICTIC}\s+)?"
+    r"(?:passage|text|document|report|article|excerpt|chapter|section|page"
+    r"|snippet|table|figure|chart|message)s?\b"
+    # Ordinary nouns that only point backwards once qualified.
+    rf"|\bth(?:is|ese|ose|e)\s+{_DEICTIC}\s+"
+    r"(?:context|conversation|scenario|analysis|study|dataset|example)s?\b"
+    r"|\bthe\s+author\b",
     re.IGNORECASE,
 )
 MIN_QUESTION_WORDS = 3

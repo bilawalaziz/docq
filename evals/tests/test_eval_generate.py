@@ -62,6 +62,8 @@ class TestQualityGates:
             "What does the passage say about fraud?",
             "According to this document, who was involved?",
             "What is the author's view?",
+            "What are the outcomes at each phase, as summarized in the table?",
+            "How should one join the team, as mentioned in the message?",
         ],
     )
     def test_rejects_questions_that_point_at_the_source(self, question):
@@ -72,11 +74,32 @@ class TestQualityGates:
     @pytest.mark.parametrize(
         "question",
         [
+            "How was the stolen data organized in the given scenario?",
+            "What is disclosed if there is non-payment in the given context?",
+            "Which occupational task is performed in the provided conversation?",
+            "How are tasks classified in the given passage?",
+        ],
+    )
+    def test_rejects_ordinary_nouns_once_they_point_backwards(self, question):
+        # "Context" and "conversation" are only referential when a deictic
+        # qualifier attaches them to the source. These all came out of a real
+        # generation run and survived the first version of the screen.
+        assert is_referential(question)
+
+    @pytest.mark.parametrize(
+        "question",
+        [
             "Which banks partnered with Anthropic for underwriting?",
             "How do North Korean operatives obtain remote jobs?",
+            "What is a Skill in the context of Claude, and why is it valuable?",
+            "What are MCP Connectors in the context of Claude?",
+            "What percentage of the conversations were classified as automation?",
+            "What is the August 2025 Threat Intelligence Report about?",
         ],
     )
     def test_accepts_subject_matter_questions(self, question):
+        # The last four are the reason the screen is two-tiered: each names its
+        # subject with a noun the blunt version would have read as a pointer.
         assert not is_referential(question)
 
     def test_rejects_questions_with_too_little_substance(self):
