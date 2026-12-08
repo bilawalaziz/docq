@@ -1,14 +1,3 @@
-"""Answer-quality evaluation, run after retrieval has been measured separately.
-
-Retrieval metrics tell you whether the right context was found; these tell you
-what the model did with it. Running them in that order matters, because a low
-faithfulness score caused by missing context is a retrieval problem wearing a
-generation problem's clothes.
-
-Both judges run against local Ollama rather than a hosted API, so evaluation
-does not send document text off the machine.
-"""
-
 import math
 from dataclasses import dataclass, field
 

@@ -1,22 +1,3 @@
-"""Reference-based generation metrics: ROUGE and BERTScore.
-
-The third scoring category in this pipeline, and the only one that compares an
-answer against a written reference. Retrieval metrics say whether the right
-context was found; the LLM judges say whether the answer is faithful to it;
-these say how close the answer came to the wording a human wrote down.
-
-Kept apart from `evals/metrics.py` because that module scores ranked id lists
-and stays stdlib-only. The conventions carry over, though: an undefined score
-is NaN rather than 0.0, so `mean_metrics` skips it instead of dragging an
-average down with a question that had no reference answer to score against.
-
-Both are implemented here rather than imported. ROUGE is a few lines of n-gram
-and LCS counting, and BERTScore's greedy matching runs against the embedding
-model this project already loads — which keeps evaluation local, in line with
-the rest of the stack, and avoids a second 1.4GB encoder whose only job would
-be scoring.
-"""
-
 import math
 import re
 from collections import Counter

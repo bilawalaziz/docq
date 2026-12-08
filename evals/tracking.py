@@ -1,12 +1,3 @@
-"""Optional MLflow tracking for retrieval evaluation runs.
-
-The harness already produces exactly what an experiment tracker wants: a
-configuration (params), an aggregate (metrics) and a report (artifacts). This
-is a wrapper around that output rather than a second code path — nothing here
-can change what a run scores, and a tracking failure never fails an evaluation
-that has already been computed and written to disk.
-"""
-
 from __future__ import annotations
 
 import json

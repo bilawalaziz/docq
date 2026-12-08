@@ -256,3 +256,8 @@ evals/results/
 /mlflow.db
 /mlruns/
 /mlartifacts/
+
+# Session spikes, probes and their output: kept locally for reference, never committed.
+/.scratch/
+# Root certificate of the local Caddy CA, exported per machine.
+/caddy/root.crt

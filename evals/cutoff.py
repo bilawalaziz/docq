@@ -1,21 +1,3 @@
-"""Choosing the confidence threshold from the labelled set instead of guessing.
-
-A cutoff is a trade: every point of threshold buys prompt tokens and costs
-recall. The only honest way to set one is to measure both against queries whose
-right answers are known, which is what the golden set is for.
-
-The distinction that matters is between the two kinds of abstention. A query
-where retrieval found nothing relevant *should* abstain — that is the saving,
-and the alternative is paying a model to invent something. A query where
-retrieval did find the answer and the cutoff threw it away is a regression, and
-it is the number to watch as the threshold climbs.
-
-Recall here is measured against what retrieval actually returned, not against
-the corpus. The cutoff cannot be blamed for a chunk retrieval never fetched,
-and mixing the two would hide the cost of the threshold behind the retriever's
-own ceiling.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field

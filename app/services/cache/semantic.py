@@ -1,28 +1,3 @@
-"""Answer reuse by meaning rather than by exact string.
-
-An exact-match cache on the question text almost never fires in a document Q&A
-product: "what is the parental leave policy" and "how much parental leave do I
-get" are the same request and share no useful key. Embedding the question and
-matching on cosine similarity catches those, and a hit skips retrieval *and*
-generation — the whole billed part of the request.
-
-The risk runs the other way from a normal cache. A wrong hit does not return
-stale data, it returns a confidently-worded answer to a question nobody asked,
-and the user has no way to tell. Three things hold that down:
-
-* A high default threshold. 0.95 cosine on all-MiniLM-L6-v2 is near-paraphrase,
-  not merely same-topic. "How do I request leave?" and "How do I cancel leave?"
-  sit far below it.
-* Namespacing on everything that changes the answer — model, prompt, top_k and
-  the document filter. A cached answer from a different corpus scope or a
-  different model is not a hit, however similar the question.
-* A TTL, so an edited corpus stops being answered from memory.
-
-Only clean answers are stored. A blocked, errored or abstained response is not
-a cheaper version of a good one, and caching it would pin a failure in place
-for the rest of its TTL.
-"""
-
 from __future__ import annotations
 
 import hashlib

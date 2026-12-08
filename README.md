@@ -310,6 +310,110 @@ the app needs `>=5.4.1` for its embedding model and cross-encoder. Rather than
 downgrade the core retrieval path, ColBERT runs as a sidecar with its own pinned
 dependencies and is called over HTTP.
 
+## Authentication
+
+Off by default. With `AUTH_ENABLED=true`, the document, query, search and prompt
+endpoints require an `Authorization: Bearer <token>` header carrying an **access
+token**; `/health` and `/config` stay open. A missing or rejected token gets a
+`401` with `WWW-Authenticate: Bearer`. With auth on, `/query` traces are filed in
+Langfuse under the token's `sub` rather than a client-supplied header.
+
+The API depends on a `TokenVerifier` port ([app/core/auth.py](app/core/auth.py))
+with two adapters, chosen by `AUTH_PROVIDER`. Both check the RS256 signature
+against the provider's published keys (fetched once and cached), the issuer and
+the expiry, and both refuse ID tokens:
+
+| `AUTH_PROVIDER` | Settings | Access token for this API means |
+|---|---|---|
+| `cognito` | `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | `token_use=access` and `client_id` is the app client (Cognito access tokens have no `aud`) |
+| `oidc` | `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` (default `docq-api`) | `aud` contains `OIDC_AUDIENCE`; an ID token's `aud` is the UI's client, so it fails |
+
+### Logging in: authorization code + PKCE
+
+The Streamlit UI signs users in with the OAuth 2.0 authorization code flow and
+PKCE ([frontend/oidc_login.py](frontend/oidc_login.py)). It is a public client
+with no secret: it sends the S256 hash of a one-time verifier with the login
+redirect and the verifier itself with the code, so an intercepted code cannot be
+redeemed. The verifier is held server-side, keyed by `state`, single-use and
+expiring after ten minutes, because the redirect back opens a new Streamlit
+session. Access tokens are refreshed shortly before they expire. "Sign out" only
+clears the UI's tokens; the provider's own session stays open.
+
+Locally the provider is Keycloak, imported with a `docq` realm, a public
+`docq-frontend` client that requires PKCE, a `docq-api` audience mapper and a
+`demo` / `demo` user ([keycloak/docq-realm.json](keycloak/docq-realm.json), local
+development only):
+
+```bash
+docker compose --profile auth up -d keycloak     # admin console: http://localhost:8080
+```
+
+```bash
+# API (.env)
+AUTH_ENABLED=true
+AUTH_PROVIDER=oidc
+OIDC_ISSUER=http://localhost:8080/realms/docq
+OIDC_JWKS_URL=http://keycloak:8080/realms/docq/protocol/openid-connect/certs   # localhost:8080 outside compose
+
+# Streamlit (.env.frontend)
+AUTH_ENABLED=true
+OIDC_AUTHORIZE_URL=http://localhost:8080/realms/docq/protocol/openid-connect/auth
+OIDC_TOKEN_URL=http://keycloak:8080/realms/docq/protocol/openid-connect/token  # localhost:8080 outside compose
+OIDC_CLIENT_ID=docq-frontend
+OIDC_REDIRECT_URI=http://localhost:8501/
+```
+
+Keycloak issues tokens for the address the browser uses (`KC_HOSTNAME`), so the
+issuer is `localhost:8080` even when the containers fetch keys and tokens from
+`keycloak:8080`. Against Cognito the UI is unchanged: point the two URLs at the
+user pool's managed login (`https://<domain>.auth.<region>.amazoncognito.com/oauth2/authorize`
+and `/oauth2/token`) and use a public app client with the code grant. Social
+sign-in (Google and others) is then federated by Cognito, which still issues
+Cognito tokens, so neither the API nor the UI changes.
+
+### Local HTTPS (optional)
+
+The `caddy` service (`--profile tls`) puts HTTPS in front of Keycloak, the API and
+Streamlit, with certificates from Caddy's own local CA ([caddy/Caddyfile](caddy/Caddyfile)).
+The CA and its private key stay in the `caddy_data` volume; nothing is installed
+in the operating system's trust store. Clients are given the CA's public root
+certificate explicitly instead:
+
+| HTTPS address | Proxies to (default) |
+|---|---|
+| `https://localhost:8443` | Keycloak (`KEYCLOAK_UPSTREAM`, `keycloak:8080`) |
+| `https://localhost:8444` | API (`API_UPSTREAM`, `api:8000`) |
+| `https://localhost:8445` | Streamlit (`STREAMLIT_UPSTREAM`, `streamlit:8501`) |
+
+```bash
+KEYCLOAK_PUBLIC_URL=https://localhost:8443 docker compose --profile auth --profile tls up -d keycloak caddy
+docker compose --profile tls cp caddy:/data/caddy/pki/authorities/local/root.crt caddy/root.crt   # public root only; git-ignored
+```
+
+Then use `https://localhost:8443/realms/docq` in the issuer and login URLs,
+`https://localhost:8445/` as the redirect URI, and point the clients at the root:
+`OIDC_CA_FILE` for the API's key fetch and `LOCAL_CA_FILE` for the UI's calls to
+Keycloak and the API. Both apply to those calls only. Don't use `SSL_CERT_FILE`
+or `REQUESTS_CA_BUNDLE` for this: they replace a process's trusted roots, and the
+API then fails its first call to a public host (the embedding model's download
+check on startup). The local realm sends `Strict-Transport-Security: max-age=0`,
+so plain-HTTP apps on `localhost` are not pushed to HTTPS. Browsers will warn
+about the certificate, since its CA is not installed in the system store.
+
+**What has been verified.** Unit tests sign tokens with a locally generated RSA
+key. Against the local Keycloak, the real PKCE flow logs in, a reused code and a
+wrong verifier are refused, a login without a code challenge is refused, and
+docq's `OidcVerifier` accepts the access token and refuses the ID token with
+keys fetched over the compose network. The running API returns `401` without a
+token or with the ID token and `200` with the access token. In a browser, the
+Streamlit login signs the demo user in and out, its calls to protected endpoints
+succeed with the token, and a forged redirect is refused. Over local HTTPS
+through Caddy, the same login, verifier and API checks pass, with the CA given
+to each client explicitly; Streamlit is served through it, websocket included,
+but the browser sign-in has not been run there. The Cognito adapter has not been run
+against a live user pool. The MCP server's API client sends no token
+yet, so it only works with auth off.
+
 ## MCP server
 
 `mcp_server/` exposes the corpus to any MCP client — Claude Desktop, Claude Code,

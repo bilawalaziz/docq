@@ -1,11 +1,3 @@
-"""Answer reuse by meaning.
-
-The dangerous failure is not a miss, it is a hit on a question that only looks
-like the cached one, because the user is handed a fluent answer to something
-they did not ask. Most of these tests are about the conditions under which a
-hit must *not* happen.
-"""
-
 import math
 
 import pytest

@@ -1,5 +1,3 @@
-"""Per-request stats: retrieval spread, cost basis, and the guard wiring."""
-
 import pytest
 
 from app.services.llm.pricing import estimate_cost

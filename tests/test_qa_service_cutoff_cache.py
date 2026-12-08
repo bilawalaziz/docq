@@ -1,10 +1,3 @@
-"""The cost levers in the assembled answer path.
-
-Both stages are only meaningful in place: the cutoff has to actually prevent a
-generation, and the cache has to actually skip retrieval. A unit test of either
-component in isolation would pass while the service still paid for both.
-"""
-
 import math
 
 import pytest

@@ -1,5 +1,3 @@
-"""Named retrieval configurations for evaluation and A/B comparison."""
-
 from dataclasses import dataclass, field
 
 from evals.rerankers import REGISTRY as RERANKER_REGISTRY

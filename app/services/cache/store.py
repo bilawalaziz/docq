@@ -1,15 +1,5 @@
-"""Persistence for the semantic cache.
-
-Two backends with the same surface: Redis, so every API worker and the Celery
-worker share one cache, and an in-memory one for tests and single-process runs.
-
-Vectors and payloads live in separate hashes on purpose. A lookup has to score
-*every* candidate vector but will read at most one answer, so keeping the
-answers out of that transfer is the difference between moving a few hundred
-kilobytes per query and a few megabytes. Vectors are stored as raw float32
-bytes rather than JSON — Redis values are binary-safe, and the same 384-vector
-costs 1.5 KB packed against roughly 8 KB as a list of decimal literals.
-"""
+# Vectors and answers live in separate hashes: a lookup scores every vector
+# but reads at most one answer.
 
 from __future__ import annotations
 

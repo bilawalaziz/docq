@@ -1,31 +1,5 @@
-"""Drop weak candidates before they reach the model.
-
-Generation is where a RAG request spends its money: retrieval reads a database,
-the LLM is billed per token, and every chunk that survives into the prompt is
-paid for whether or not it contributed to the answer. Retrieving ``top_k``
-chunks and forwarding all of them means a query the corpus cannot answer costs
-exactly as much as one it answers well.
-
-This stage is the cheapest lever on that. It reads ``ChunkResult.relevance`` —
-the absolute signal, never the min-max normalised ``score`` — and removes
-chunks below the bar. When nothing clears it, the honest outcome is to abstain
-rather than to ask a model to answer from passages retrieval already judged
-irrelevant, which saves the whole generation and avoids inviting a
-hallucination.
-
-Two bars, because they fail in different directions:
-
-* ``min_relevance`` is absolute and answers "is anything here relevant at all?"
-  It is the one that enables abstention.
-* ``relative_floor`` is a fraction of the best chunk's relevance and answers
-  "is this chunk still in the same league as the best one?" It adapts to a
-  query whose whole result set is mediocre-but-usable, where a fixed bar either
-  keeps everything or nothing.
-
-A chunk with ``relevance is None`` is *unknown*, not zero, and is always kept:
-a retriever that cannot report an absolute score must not have its results
-silently deleted by a filter that reads absence as irrelevance.
-"""
+# Reads the absolute relevance, never the normalised score. A chunk whose
+# relevance is None is unknown, not irrelevant, and is kept.
 
 from dataclasses import dataclass, field
 

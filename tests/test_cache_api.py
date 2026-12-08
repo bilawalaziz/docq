@@ -1,10 +1,3 @@
-"""The cache reporting endpoints.
-
-These exist so the saving is checkable rather than asserted. The cases worth
-pinning are the ones where the honest answer is "nothing to report": a cache
-that is switched off, and one that has never been asked anything.
-"""
-
 import pytest
 from httpx import ASGITransport, AsyncClient
 

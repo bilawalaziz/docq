@@ -1,10 +1,3 @@
-"""The answer path end to end, with fakes for retrieval and the model.
-
-The context guard and the stats block are only meaningful in the assembled
-path: one screens text on its way into the prompt, the other reports what the
-stages actually did.
-"""
-
 import pytest
 from langchain_core.prompts import PromptTemplate
 

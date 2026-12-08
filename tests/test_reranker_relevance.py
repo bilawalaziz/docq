@@ -1,16 +1,5 @@
-"""The cross-encoder's two outputs.
-
-`score` orders chunks within one response. `relevance` says whether they are
-any good. Before this split there was only `score`, and because it is min-max
-normalised the best chunk was reported at 1.0 whether the model rated it +2 or
--11 — which is to say, a query the corpus could not answer came back looking
-like the most confident result in the system.
-
-The logits used here are real. Measured against
-cross-encoder/ms-marco-MiniLM-L-6-v2 with "What is the parental leave policy?":
-a passage stating the policy scores +2.086, a tangentially related one -4.437,
-and unrelated passages cluster at -11.3.
-"""
+# Logits measured with cross-encoder/ms-marco-MiniLM-L-6-v2 on
+# "What is the parental leave policy?".
 
 import pytest
 

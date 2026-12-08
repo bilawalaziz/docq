@@ -1,10 +1,3 @@
-"""Paired comparison between retrieval configurations.
-
-Averages alone will always differ a little. What matters is whether a
-difference is consistent across queries, so every metric is compared per query
-and reported as wins/losses/ties with a bootstrap interval.
-"""
-
 from app.core.logging import get_logger
 from evals.metrics import paired_delta
 from evals.runner import MIN_ITEMS_FOR_COMPARISON

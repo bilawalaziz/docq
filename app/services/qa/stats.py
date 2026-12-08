@@ -1,16 +1,3 @@
-"""Per-request statistics for an answered question.
-
-What a user needs to judge an answer is not just the text: how relevant the
-retrieved passages actually were, how long each stage took, and what the
-request cost. Those three come from different places, so they are assembled
-here rather than inline in the service.
-
-Scores are the retriever's own fused relevance, not a calibrated probability.
-They are comparable between chunks in one response and between runs of the same
-configuration; they are not comparable across retrievers, since each normalises
-over the candidates it fetched.
-"""
-
 from app.services.retrieval.base import ChunkResult
 
 

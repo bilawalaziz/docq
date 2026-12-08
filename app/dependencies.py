@@ -1,6 +1,14 @@
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langfuse import get_client
 
 from app.config import settings
+from app.core.auth import (
+    CognitoVerifier,
+    InvalidTokenError,
+    OidcVerifier,
+    TokenVerifier,
+)
 from app.services.cache.semantic import SemanticCache
 from app.services.cache.store import RedisCacheStore
 from app.services.llm.base import LLMProvider
@@ -152,3 +160,58 @@ def get_prompt_service() -> PromptService:
             retriever=get_retriever(), prompt_manager=get_prompt_manager()
         )
     return _prompt_service
+
+
+_verifier: TokenVerifier | None = None
+
+
+def get_verifier() -> TokenVerifier | None:
+    global _verifier
+    if not settings.auth_enabled:
+        return None
+    if _verifier is None:
+        provider = settings.auth_provider.lower()
+        if provider == "cognito":
+            _verifier = CognitoVerifier(
+                region=settings.cognito_region,
+                user_pool_id=settings.cognito_user_pool_id,
+                app_client_id=settings.cognito_app_client_id,
+            )
+        elif provider == "oidc":
+            _verifier = OidcVerifier(
+                issuer=settings.oidc_issuer,
+                jwks_url=settings.oidc_jwks_url,
+                audience=settings.oidc_audience,
+                ca_file=settings.oidc_ca_file or None,
+            )
+        else:
+            raise ValueError(f"Unsupported auth provider: {provider}")
+    return _verifier
+
+
+_bearer = HTTPBearer(auto_error=False)
+_UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
+
+
+def require_auth(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    verifier: TokenVerifier | None = Depends(get_verifier),
+) -> dict | None:
+    # Sync on purpose: a JWKS cache miss blocks, so FastAPI runs this in its
+    # threadpool rather than on the event loop.
+    if verifier is None:
+        return None
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers=_UNAUTHORIZED_HEADERS,
+        )
+    try:
+        return verifier.verify(credentials.credentials)
+    except InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers=_UNAUTHORIZED_HEADERS,
+        )

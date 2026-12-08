@@ -1,9 +1,3 @@
-"""Runs a golden set through a retrieval configuration and scores the results.
-
-No LLM is involved: this measures retrieval alone, so it is fast, deterministic
-and isolates whether retrieval is the bottleneck before generation is judged.
-"""
-
 import time
 
 from app.core.logging import get_logger

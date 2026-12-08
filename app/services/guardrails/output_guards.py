@@ -1,5 +1,3 @@
-"""Guards applied to a generated answer before it reaches the caller."""
-
 import re
 
 from app.services.guardrails.base import Guard, GuardResult

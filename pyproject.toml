@@ -24,6 +24,7 @@ dependencies = [
     "psycopg2-binary>=2.9.12",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.14.1",
+    "pyjwt[crypto]>=2.13.0",
     "pymupdf>=1.27.2.3",
     "pypdf>=6.11.0",
     "python-multipart>=0.0.28",

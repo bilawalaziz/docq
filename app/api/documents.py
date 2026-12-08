@@ -1,11 +1,14 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from sqlalchemy import select
 
 from app.db.models import Document
 from app.db.session import AsyncSessionLocal
+from app.dependencies import require_auth
 from app.services.document import upload_document, get_doc_status
 
-router = APIRouter(prefix="/documents", tags=["documents"])
+router = APIRouter(
+    prefix="/documents", tags=["documents"], dependencies=[Depends(require_auth)]
+)
 
 PDF_MAGIC = b"%PDF"
 

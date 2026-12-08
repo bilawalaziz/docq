@@ -1,10 +1,3 @@
-"""Guardrail contracts.
-
-Guards are deliberately local and dependency-free. DocQ's premise is that a
-private corpus never leaves the machine, so a guard that ships text to a
-hosted moderation API would undermine the thing it is protecting.
-"""
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 

@@ -1,10 +1,3 @@
-"""Query transformation strategies.
-
-Both trade an extra LLM call per query for better recall on questions phrased
-differently from the source text. They are composed as retriever decorators, so
-they can be measured by the same evaluation harness as everything else.
-"""
-
 import asyncio
 
 from app.core.logging import get_logger

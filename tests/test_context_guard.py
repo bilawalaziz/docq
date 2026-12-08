@@ -1,5 +1,3 @@
-"""The guard on retrieved text — the injection vector a RAG system actually has."""
-
 from app.services.guardrails import build_context_guard
 from app.services.guardrails.context_guards import (
     FENCE_CLOSE,

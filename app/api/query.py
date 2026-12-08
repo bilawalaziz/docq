@@ -10,11 +10,13 @@ from app.api.schemas.query import (
 )
 from app.services.qa import QAService
 from app.core.logging import get_logger
-from app.dependencies import get_qa_service, get_semantic_cache
+from app.dependencies import get_qa_service, get_semantic_cache, require_auth
 from langfuse import get_client, propagate_attributes
 
 
-router = APIRouter(prefix="/query", tags=["Q&A"])
+router = APIRouter(
+    prefix="/query", tags=["Q&A"], dependencies=[Depends(require_auth)]
+)
 logger = get_logger(__name__)
 
 
@@ -65,7 +67,10 @@ async def cache_clear():
 
 @router.post("", response_model=QueryResponse)
 async def query_documents(
-    req: QueryRequest, request: Request, qa_service: QAService = Depends(get_qa_service)
+    req: QueryRequest,
+    request: Request,
+    qa_service: QAService = Depends(get_qa_service),
+    claims: dict | None = Depends(require_auth),
 ):
     """
     Ask a question about the uploaded documents.
@@ -76,7 +81,8 @@ async def query_documents(
     langfuse = get_client()
     logger.info("!!!received redirected request!!!")
     trace_id = langfuse.create_trace_id()
-    user_id = request.headers.get("X-User-Id", "testuser")
+    # The verified subject, not a client-supplied header, when auth is on.
+    user_id = claims["sub"] if claims else request.headers.get("X-User-Id", "testuser")
 
     with langfuse.start_as_current_observation(
         trace_context={"trace_id": trace_id},
@@ -90,7 +96,7 @@ async def query_documents(
         },
     ) as span:
         with propagate_attributes(
-            user_id="testuser",
+            user_id=user_id,
             session_id=request.headers.get("X-Session-Id", str(uuid.uuid4())),
         ):
             try:

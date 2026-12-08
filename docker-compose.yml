@@ -228,7 +228,46 @@ services:
     networks:
       - app_net
 
+  # Local OIDC provider for the PKCE login, opt-in with --profile auth.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    profiles: ["auth"]
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      # Token issuer; https://localhost:8443 behind caddy.
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+    volumes:
+      - ./keycloak/docq-realm.json:/opt/keycloak/data/import/docq-realm.json:ro
+    networks:
+      - app_net
+
+  # Local HTTPS, opt-in with --profile tls. Upstreams can point at host
+  # processes, e.g. API_UPSTREAM=host.docker.internal:8000.
+  caddy:
+    image: caddy:2.11.3
+    profiles: ["tls"]
+    environment:
+      KEYCLOAK_UPSTREAM: ${KEYCLOAK_UPSTREAM:-keycloak:8080}
+      API_UPSTREAM: ${API_UPSTREAM:-api:8000}
+      STREAMLIT_UPSTREAM: ${STREAMLIT_UPSTREAM:-streamlit:8501}
+    ports:
+      - "8443:8443"   # Keycloak
+      - "8444:8444"   # API
+      - "8445:8445"   # Streamlit
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    networks:
+      - app_net
+
 volumes:
+  caddy_data:
   hf_cache:
   chroma_data:
   pgdata:

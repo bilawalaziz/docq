@@ -1,8 +1,5 @@
 """Score Langfuse traces produced by real usage.
 
-Complements the golden-set harness: this judges answers the application
-actually gave, so it covers questions nobody thought to write down.
-
     python scripts/score_traces.py --limit 20
     python scripts/score_traces.py --trace-id 3e547d0d2edba1fc65c836fc1376916b
     python scripts/score_traces.py --limit 50 --rescore

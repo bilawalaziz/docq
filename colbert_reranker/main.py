@@ -1,13 +1,4 @@
-"""ColBERT late-interaction reranking, served as a sidecar.
-
-This runs in its own container because pylate pins sentence-transformers==5.3.0
-while DocQ requires >=5.4.1 for its embedding model and cross-encoder. Installing
-both in one environment would downgrade the library underneath the main
-retrieval path.
-
-Scoped to reranking rather than retrieval: MaxSim over an already-retrieved
-candidate list needs no PLAID index and no changes to ingestion.
-"""
+# Own container: pylate pins sentence-transformers==5.3.0, the app needs >=5.4.1.
 
 import os
 from functools import lru_cache

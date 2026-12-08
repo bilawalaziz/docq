@@ -1,10 +1,3 @@
-"""Recover chunk-id labels for a v1 golden set.
-
-v1 stored ground truth as raw context text. The generator copied chunk text
-verbatim, so the text can usually be matched back to the chunk it came from.
-Where the same text was ingested more than once, every copy is labeled relevant.
-"""
-
 import re
 from dataclasses import dataclass
 
