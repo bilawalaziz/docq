@@ -20,6 +20,7 @@ from app.services.guardrails import (
     build_input_guard,
     build_output_guard,
 )
+from app.services.qa.estimate import GenerationHistory
 from app.services.qa.confidence import ConfidenceFilter
 from app.services.qa.prompt_manager import PromptManager
 from app.services.qa.prompt_service import PromptService
@@ -174,6 +175,7 @@ def get_qa_service() -> QAService:
                 max_chunks=settings.confidence_max_chunks,
             ),
             cache=get_semantic_cache(),
+            history=GenerationHistory(),
         )
     return _qa_service
 

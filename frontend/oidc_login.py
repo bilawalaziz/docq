@@ -11,6 +11,12 @@ from typing import Callable
 import requests
 
 
+# What a provider answers to prompt=none when it would have to show a page.
+SILENT_LOGIN_ERRORS = frozenset(
+    {"login_required", "interaction_required", "consent_required", "account_selection_required"}
+)
+
+
 class LoginError(Exception):
     pass
 
@@ -23,6 +29,7 @@ class OidcConfig:
     redirect_uri: str
     scopes: str = "openid email profile"
     ca_file: str | None = None
+    end_session_url: str | None = None
 
     @classmethod
     def from_env(cls, env) -> "OidcConfig | None":
@@ -42,6 +49,7 @@ class OidcConfig:
             redirect_uri=env.get("OIDC_REDIRECT_URI", "http://localhost:8501/"),
             scopes=env.get("OIDC_SCOPES", "openid email profile"),
             ca_file=env.get("LOCAL_CA_FILE") or None,
+            end_session_url=env.get("OIDC_END_SESSION_URL") or None,
         )
 
 
@@ -56,19 +64,31 @@ def new_pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def authorization_url(config: OidcConfig, state: str, challenge: str) -> str:
-    query = urllib.parse.urlencode(
-        {
-            "response_type": "code",
-            "client_id": config.client_id,
-            "redirect_uri": config.redirect_uri,
-            "scope": config.scopes,
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-    )
-    return f"{config.authorize_url}?{query}"
+def authorization_url(
+    config: OidcConfig, state: str, challenge: str, prompt: str | None = None
+) -> str:
+    params = {
+        "response_type": "code",
+        "client_id": config.client_id,
+        "redirect_uri": config.redirect_uri,
+        "scope": config.scopes,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    if prompt:
+        params["prompt"] = prompt
+    return f"{config.authorize_url}?{urllib.parse.urlencode(params)}"
+
+
+def logout_url(config: OidcConfig, id_token: str | None) -> str | None:
+    if not config.end_session_url:
+        return None
+    params = {"client_id": config.client_id, "post_logout_redirect_uri": config.redirect_uri}
+    # Without the hint Keycloak asks the user to confirm.
+    if id_token:
+        params["id_token_hint"] = id_token
+    return f"{config.end_session_url}?{urllib.parse.urlencode(params)}"
 
 
 class PendingLogins:

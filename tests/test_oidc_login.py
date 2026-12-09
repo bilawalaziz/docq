@@ -11,6 +11,7 @@ from frontend.oidc_login import (
     PendingLogins,
     authorization_url,
     exchange_code,
+    logout_url,
     new_pkce_pair,
     refresh,
     unverified_claims,
@@ -75,6 +76,35 @@ class TestAuthorizationUrl:
         assert query["code_challenge"] == ["challenge-1"]
         assert query["code_challenge_method"] == ["S256"]
         assert "code_verifier" not in query
+        assert "prompt" not in query
+
+    def test_silent_sign_in_asks_for_no_login_page(self):
+        url = authorization_url(CONFIG, "state-1", "challenge-1", prompt="none")
+
+        assert urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["prompt"] == ["none"]
+
+
+class TestLogoutUrl:
+    END = "http://localhost:8080/realms/docq/protocol/openid-connect/logout"
+
+    def test_none_without_an_end_session_url(self):
+        assert logout_url(CONFIG, "id-token") is None
+
+    def test_returns_to_the_app_with_the_id_token_as_hint(self):
+        config = OidcConfig(**{**CONFIG.__dict__, "end_session_url": self.END})
+
+        url = logout_url(config, "id-token")
+
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        assert url.startswith(self.END + "?")
+        assert query["post_logout_redirect_uri"] == ["http://localhost:8501/"]
+        assert query["client_id"] == ["docq-frontend"]
+        assert query["id_token_hint"] == ["id-token"]
+
+    def test_no_hint_without_an_id_token(self):
+        config = OidcConfig(**{**CONFIG.__dict__, "end_session_url": self.END})
+
+        assert "id_token_hint" not in logout_url(config, None)
 
 
 class TestPendingLogins:
@@ -216,6 +246,20 @@ class TestConfig:
         assert config.token_url == "http://x/token"
         assert config.redirect_uri == "http://localhost:8501/"
         assert config.ca_file is None
+        assert config.end_session_url is None
+
+    def test_reads_the_end_session_url(self):
+        config = OidcConfig.from_env(
+            {
+                "AUTH_ENABLED": "true",
+                "OIDC_AUTHORIZE_URL": "http://x/auth",
+                "OIDC_TOKEN_URL": "http://x/token",
+                "OIDC_CLIENT_ID": "c",
+                "OIDC_END_SESSION_URL": "http://x/logout",
+            }
+        )
+
+        assert config.end_session_url == "http://x/logout"
 
     def test_reads_the_local_ca(self):
         config = OidcConfig.from_env(

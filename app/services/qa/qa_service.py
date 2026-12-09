@@ -15,10 +15,20 @@ from app.services.guardrails.context_guards import fence
 from app.services.llm.base import LLMProvider, LLMUnavailable
 from app.services.llm.pricing import HOSTED_PROVIDERS, cloud_equivalent, estimate_cost
 from app.services.qa.confidence import ConfidenceFilter
+from app.services.qa.estimate import (
+    GenerationHistory,
+    estimate_cost_range,
+    estimate_generation,
+)
 from app.services.qa.prompt_manager import PromptManager, PromptNotFound
 from app.services.qa.stats import Stopwatch, summarize_retrieval
 
 logger = get_logger(__name__)
+
+
+def _three(low, expected, high) -> dict:
+    return {"low": low, "expected": expected, "high": high}
+
 
 ABSTAIN_MESSAGE = (
     "No passage in your documents was relevant enough to answer that. "
@@ -40,6 +50,7 @@ class QAService:
         output_price_per_mtok: float = 0.0,
         confidence_filter: ConfidenceFilter | None = None,
         cache: SemanticCache | None = None,
+        history: GenerationHistory | None = None,
     ):
         self.retriever = retriever
         self.prompt_manager = prompt_manager
@@ -54,6 +65,7 @@ class QAService:
         # stats are available before anything starts being dropped.
         self.confidence_filter = confidence_filter or ConfidenceFilter()
         self.cache = cache
+        self.history = history
 
     @observe(name="run-rag-pipeline", as_type="chain", capture_input=False)
     async def answer_question(
@@ -217,10 +229,24 @@ class QAService:
         prompt_text, langfuse_prompt = self._render_prompt(template, query, context)
 
         stage = time.time()
-        answer, usage = await self._call_llm(
+        answer, usage, llm_meta = await self._call_llm(
             prompt_text, query, context, langfuse_prompt
         )
         watch.record("generation", stage, time.time())
+        if self.history is not None and usage:
+            ttft_ms = llm_meta.get("time_to_first_token_ms")
+            # Without model load time, so one cold start does not set the rate.
+            load_ms = llm_meta.get("load_duration_ms") or 0.0
+            await self.history.record(
+                self.llm_provider.model_name,
+                {
+                    "prompt_chars": len(prompt_text),
+                    "input_tokens": usage.get("input", 0),
+                    "output_tokens": usage.get("output", 0),
+                    "ttft_ms": ttft_ms - load_ms if ttft_ms is not None else None,
+                    "generation_ms": (time.time() - stage) * 1000 - load_ms,
+                },
+            )
         generated = bool(answer and answer.strip())
         answer = (
             answer.strip()
@@ -337,6 +363,95 @@ class QAService:
             "guards": guard_violations,
             "cache": cache_state or {"status": "disabled"},
             "confidence": cutoff.as_dict() if cutoff is not None else None,
+        }
+
+    async def estimate(
+        self,
+        query: str,
+        top_k: int = 5,
+        document_ids: list[str] = None,
+    ) -> dict:
+        """Time, tokens and cost of answering, from every stage except the model call."""
+        start = time.perf_counter()
+        if self.input_guard is not None:
+            guarded = self._guard("input-guard", self.input_guard, query)
+            if guarded.blocked:
+                return self._estimate_result("blocked", start)
+            query = guarded.text
+
+        template = self._get_template()
+        if self.cache is not None:
+            prepared = await self.cache.prepare(
+                question=query,
+                model=self.llm_provider.model_name,
+                prompt_fingerprint=fingerprint(template.template),
+                top_k=top_k,
+                document_ids=document_ids,
+            )
+            if prepared is not None:
+                # Not counted, so estimating does not move the cache hit rate.
+                lookup = await self.cache.search(
+                    prepared.namespace, query, prepared.vector, count=False
+                )
+                if lookup.hit is not None:
+                    return self._estimate_result("cache_hit", start)
+
+        results = await self._retrieve(query, top_k, document_ids)
+        if not results:
+            return self._estimate_result("no_results", start)
+        cutoff = self.confidence_filter.apply(results)
+        if cutoff.abstained:
+            return self._estimate_result("abstain", start)
+
+        context, _ = self._build_context(cutoff.kept)
+        prompt_text, _ = self._render_prompt(template, query, context)
+        model = self.llm_provider.model_name
+        samples = await self.history.samples(model) if self.history else []
+        return self._estimate_result(
+            "generate", start, estimate_generation(len(prompt_text), samples)
+        )
+
+    def _estimate_result(self, path: str, start: float, generation=None) -> dict:
+        measured_ms = (time.perf_counter() - start) * 1000
+        if generation is None:
+            # Nothing would be generated, so the stages just run are the whole cost.
+            seconds = measured_ms / 1000
+            return {
+                "path": path,
+                "measured_ms": measured_ms,
+                "seconds": _three(seconds, seconds, seconds),
+                "tokens": None,
+                "cost": {"basis": "none", "usd": _three(0.0, 0.0, 0.0)},
+                "history_samples": 0,
+            }
+        cost = estimate_cost_range(
+            self.provider_name,
+            self.llm_provider.model_name,
+            generation["input_tokens"],
+            generation["output_tokens"],
+            self.input_price_per_mtok,
+            self.output_price_per_mtok,
+        )
+        ms = generation["generation_ms"]
+        return {
+            "path": path,
+            "measured_ms": measured_ms,
+            "seconds": _three(*[(measured_ms + m) / 1000 for m in ms]) if ms else None,
+            "tokens": {
+                "input": generation["input_tokens"],
+                "output": _three(*generation["output_tokens"]),
+            },
+            "cost": {
+                "basis": cost["basis"],
+                "usd": _three(*cost["usd"]) if cost["usd"] else None,
+                "cloud_equivalent_usd": (
+                    _three(*cost["cloud_equivalent_usd"])
+                    if cost.get("cloud_equivalent_usd")
+                    else None
+                ),
+                "priced_as": cost.get("priced_as"),
+            },
+            "history_samples": generation["samples"],
         }
 
     @observe(name="search-passages", as_type="chain")
@@ -572,7 +687,7 @@ class QAService:
                         ),
                         metadata={**(metadata or {}), **cost_note},
                     )
-                return answer, usage
+                return answer, usage, metadata or {}
             except Exception as e:
                 logger.exception("failed llm call", model=self.llm_provider.model_name)
                 if gen_span:
