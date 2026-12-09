@@ -1,7 +1,6 @@
 import asyncio
 from typing import List
 
-from langfuse import observe
 from sqlalchemy import select
 
 from app.config import settings
@@ -32,7 +31,6 @@ class ChromaRetriever:
             self._collection = get_collection()
         return self._collection
 
-    @observe
     async def retrieve(
         self,
         query: str,

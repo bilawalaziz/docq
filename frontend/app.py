@@ -164,6 +164,9 @@ def _fmt_cost(cost: dict) -> tuple[str, str]:
     basis = cost.get("basis", "unknown")
     usd = cost.get("usd")
     if basis == "local":
+        twin = cost.get("cloud_equivalent")
+        if twin:
+            return f"${twin['usd']:.6f}", f"self-hosted; {twin['priced_as']} would charge this"
         return "$0.00", "self-hosted, no per-token price"
     if usd is None:
         return "n/a", "no rate configured for this model"
@@ -234,7 +237,12 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
     # Nothing was generated on a cache hit or an abstention, so there is no
     # billed cost coming. Polling for one would spend a minute of requests and
     # then report the absence as a Langfuse failure.
-    generated = cache.get("status") != "hit" and not confidence.get("abstained")
+    # A self-hosted model is never billed; its cloud-equivalent figure is already here.
+    generated = (
+        cache.get("status") != "hit"
+        and not confidence.get("abstained")
+        and cost.get("basis") != "local"
+    )
 
     if trace_id and generated:
         entry = _poll_billed_cost(trace_id)
@@ -315,6 +323,22 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
     )
 
 
+def render_feedback(trace_id: str | None) -> None:
+    if not trace_id:
+        return
+    given = st.session_state.setdefault("feedback", {})
+    up, down, note = st.columns([1, 1, 8])
+    for column, helpful, label in ((up, True, "👍"), (down, False, "👎")):
+        if column.button(label, key=f"feedback-{helpful}-{trace_id}"):
+            try:
+                api_post("/query/feedback", json={"trace_id": trace_id, "helpful": helpful})
+                given[trace_id] = helpful
+            except requests.RequestException as exc:
+                note.error(f"Feedback not sent: {exc}")
+    if trace_id in given:
+        note.caption("Thanks, recorded as " + ("helpful." if given[trace_id] else "not helpful."))
+
+
 def render_answer(result: dict) -> None:
     """The answer, its stats and its sources."""
     stats = result.get("stats") or {}
@@ -333,6 +357,7 @@ def render_answer(result: dict) -> None:
             detail += f", answered {_fmt_age(age)} ago"
         st.info(f"Reused a cached answer to “{matched}” ({detail}).")
     st.write(result["answer"])
+    render_feedback(result.get("trace_id"))
 
     render_stats(result)
 

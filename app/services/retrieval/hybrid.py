@@ -9,7 +9,6 @@ from app.db.session import AsyncSessionLocal
 from app.services.embeddings import embed_texts
 from app.config import settings
 import structlog
-from langfuse import observe
 
 logger = structlog.get_logger(__name__)
 
@@ -31,7 +30,6 @@ class HybridRetriever:
         self.vector_weight = vector_weight
         self.bm25_weight = bm25_weight
 
-    @observe
     async def retrieve(
         self, query: str, top_k: int = 5, filter_doc_ids: list[str] = None
     ) -> List[ChunkResult]:

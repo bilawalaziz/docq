@@ -1,9 +1,10 @@
+import asyncio
 import time
-import uuid
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from app.api.schemas.query import (
     CacheSummary,
+    FeedbackRequest,
     QueryRequest,
     QueryResponse,
     TraceCostResponse,
@@ -11,6 +12,8 @@ from app.api.schemas.query import (
 from app.services.llm.base import LLMUnavailable
 from app.services.qa import QAService
 from app.core.logging import get_logger
+from app.core.observability import mask_pii, query_scores, tracing_enabled
+from app.services.qa.topics import get_topic_classifier
 from app.dependencies import get_qa_service, get_semantic_cache, require_auth
 from langfuse import get_client, propagate_attributes
 
@@ -39,6 +42,34 @@ async def trace_cost(trace_id: str):
     from app.services.llm.langfuse_cost import fetch_trace_cost
 
     return TraceCostResponse(**fetch_trace_cost(trace_id))
+
+
+@router.post("/feedback", response_model=dict)
+async def query_feedback(req: FeedbackRequest, background: BackgroundTasks):
+    """Thumbs up or down on an answer, recorded as a score on its trace."""
+    langfuse = get_client()
+    langfuse.create_score(
+        trace_id=req.trace_id,
+        # One per trace, so changing your mind replaces the earlier rating.
+        score_id=f"user_feedback-{req.trace_id}",
+        name="user_feedback",
+        value=1 if req.helpful else 0,
+        data_type="BOOLEAN",
+        comment=mask_pii(data=req.comment) if req.comment else None,
+    )
+    background.add_task(langfuse.flush)
+    return {"recorded": tracing_enabled()}
+
+
+async def _classify_topic(question: str) -> tuple[str, float] | None:
+    classifier = get_topic_classifier()
+    if classifier is None:
+        return None
+    try:
+        return await asyncio.to_thread(classifier.classify, question)
+    except Exception:
+        logger.warning("topic classification failed", exc_info=True)
+        return None
 
 
 @router.get("/cache", response_model=CacheSummary)
@@ -86,82 +117,67 @@ async def cache_invalidate(entry_id: str):
 async def query_documents(
     req: QueryRequest,
     request: Request,
+    background: BackgroundTasks,
     qa_service: QAService = Depends(get_qa_service),
     claims: dict | None = Depends(require_auth),
 ):
-    """
-    Ask a question about the uploaded documents.
-    Returns an answer with citations and retrieval sources.
-    Trace is recorded in Langfuse.
-    """
+    """Answer a question from the uploaded documents, traced in Langfuse."""
 
     langfuse = get_client()
-    logger.info("!!!received redirected request!!!")
-    trace_id = langfuse.create_trace_id()
     # The verified subject, not a client-supplied header, when auth is on.
-    user_id = claims["sub"] if claims else request.headers.get("X-User-Id", "testuser")
+    user_id = claims["sub"] if claims else request.headers.get("X-User-Id")
+    doc_ids = [str(doc_id) for doc_id in req.document_ids] if req.document_ids else None
+    # After the response is sent, so the cost lookup finds the trace sooner.
+    background.add_task(langfuse.flush)
 
     with langfuse.start_as_current_observation(
-        trace_context={"trace_id": trace_id},
-        name="docq-query",
-        input=req.model_dump(),
-        level="DEFAULT",
-        metadata={
-            "client_ip": request.client.host if request.client else "unknown",
-            "user_id": user_id,
-            "tags": ["docq"],
-        },
+        name="answer-query",
+        input={"question": req.question, "top_k": req.top_k, "document_ids": doc_ids},
     ) as span:
         with propagate_attributes(
             user_id=user_id,
-            session_id=request.headers.get("X-Session-Id", str(uuid.uuid4())),
+            session_id=request.headers.get("X-Session-Id"),
+            tags=["query"],
         ):
             try:
-                # Get the current observation ID
-                observation_id = langfuse.get_current_observation_id()
-                logger.info(
-                    f"!!!received redirected request with observation-id[{observation_id}]!!!"
-                )
                 start = time.time()
-                doc_ids = (
-                    [str(doc_id) for doc_id in req.document_ids]
-                    if req.document_ids
-                    else None
-                )
-
                 result = await qa_service.answer_question(
-                    query=req.question,
-                    top_k=req.top_k,
-                    document_ids=doc_ids,
-                    # Pass the span ID so the service can attach child spans
-                    trace_id=observation_id,
+                    query=req.question, top_k=req.top_k, document_ids=doc_ids
                 )
-
-                elapsed = (time.time() - start) * 1000
-                result["processing_time_ms"] = elapsed
-                # Returned so the caller can ask Langfuse for the billed cost
-                # once the trace has been ingested and costed.
-                result["trace_id"] = trace_id
-
-                # Update the root span with the final output
-                span.update(output=result)
-                langfuse.flush()  # send immediately
-
+                result["processing_time_ms"] = (time.time() - start) * 1000
+                # Returned so the caller can ask Langfuse for the billed cost.
+                result["trace_id"] = span.trace_id
+                topic = await _classify_topic(req.question)
+                for name, value, data_type in query_scores(result):
+                    span.score_trace(name=name, value=value, data_type=data_type)
+                if topic:
+                    span.score_trace(
+                        name="topic", value=topic[0], data_type="CATEGORICAL"
+                    )
+                span.update(
+                    output=result["answer"],
+                    metadata={
+                        "topic": topic[0] if topic else None,
+                        "topic_similarity": round(topic[1], 3) if topic else None,
+                        "blocked": bool(result.get("blocked")),
+                        "sources": [
+                            {"document": s["document_name"], "chunk_id": s["chunk_id"]}
+                            for s in result["sources"]
+                        ],
+                        "stats": result.get("stats"),
+                    },
+                )
                 return QueryResponse(**result)
 
             except LLMUnavailable as e:
-                span.update(output={"error": str(e)}, level="ERROR", status_message="llm unavailable")
-                langfuse.flush()
+                span.update(level="ERROR", status_message=str(e))
                 raise HTTPException(
                     status_code=503,
                     detail=f"{e} Try again later.",
                 )
             except Exception as e:
                 logger.exception("query failed")
-                span.update(
-                    output={"error": str(e)}, level="ERROR", status_message="error"
-                )
-                langfuse.flush()
+                span.update(level="ERROR", status_message=type(e).__name__)
                 raise HTTPException(
                     status_code=500,
                     detail="Internal server error while processing the query.",

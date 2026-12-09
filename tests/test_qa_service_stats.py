@@ -153,10 +153,10 @@ class TestStats:
     async def test_local_provider_costs_zero(self):
         service = build_service([FakeChunk("a")])
 
-        assert (await service.answer_question("q"))["stats"]["cost"] == {
-            "usd": 0.0,
-            "basis": "local",
-        }
+        cost = (await service.answer_question("q"))["stats"]["cost"]
+        assert (cost["usd"], cost["basis"]) == (0.0, "local")
+        # The hosted twin's price is reported beside the bill, never as it.
+        assert cost["cloud_equivalent"]["usd"] > 0
 
     async def test_hosted_provider_without_a_rate_is_unknown(self):
         service = build_service([FakeChunk("a")], provider="openai")

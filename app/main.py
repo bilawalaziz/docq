@@ -12,11 +12,12 @@ from app.api.search import router as search_router
 from app.api.system import router as system_router
 from app.db.session import engine
 from app.db.base import Base
-from langfuse import get_client
+from app.core.observability import setup_tracing
 from prometheus_client import make_asgi_app
 
 logger = get_logger(__name__)
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
+setup_tracing()
 
 
 @asynccontextmanager
@@ -59,8 +60,3 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
-
-
-logger.info("verifying Langfuse connection...")
-get_client().create_event(name="startup", metadata={"app": "docq"})
-get_client().flush()

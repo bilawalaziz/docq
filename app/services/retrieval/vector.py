@@ -7,7 +7,6 @@ from app.services.embeddings import embed_texts
 from app.core.logging import get_logger
 from app.services.retrieval.base import ChunkResult
 from app.config import settings
-from langfuse import observe
 
 logger = get_logger(__name__)
 
@@ -28,7 +27,6 @@ def _get_reranker():
 class VectorRetriever:
     """Retrieves chunks only using pgvector cosine similarity, with optional cross-encoder reranking."""
 
-    @observe
     async def retrieve(
         self,
         query: str,

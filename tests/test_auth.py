@@ -352,7 +352,12 @@ class FakeLangfuse:
     @contextmanager
     def start_as_current_observation(self, **kwargs):
         class Span:
+            trace_id = "0" * 32
+
             def update(self, **kwargs):
+                pass
+
+            def score_trace(self, **kwargs):
                 pass
 
         yield Span()
@@ -375,7 +380,7 @@ class TestQueryTraceUser:
         users = []
 
         @contextmanager
-        def record(user_id, session_id):
+        def record(user_id, **kwargs):
             users.append(user_id)
             yield
 

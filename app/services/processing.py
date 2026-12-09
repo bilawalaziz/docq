@@ -11,7 +11,7 @@ from app.core.logging import get_logger
 from app.config import settings
 from app.services.corpus import bump_version
 from app.services.progress import ProgressReporter
-from langfuse import observe
+from langfuse import get_client, observe
 
 logger = get_logger(__name__)
 
@@ -45,12 +45,10 @@ def _index_in_chroma(doc, chunk_rows, embeddings) -> None:
 
 
 @celery_app.task(bind=True, max_retries=3)
-@observe(name="celery-call", as_type="tool")
+@observe(name="ingest-document", as_type="chain", capture_input=False)
 def process_document_task(self, doc_id: str):
-    """
-    Parse PDF, chunk, embed, store
-    runs in a Celery worker with synchronous database access
-    """
+    """Parse, chunk, embed and store one PDF."""
+    get_client().update_current_span(input={"document_id": doc_id})
     session = SyncSessionLocal()
     progress = ProgressReporter(doc_id)
     try:

@@ -60,6 +60,13 @@ class TokenStats(BaseModel):
     total: int = 0
 
 
+class CloudEquivalent(BaseModel):
+    usd: float
+    input_usd: float
+    output_usd: float
+    priced_as: str
+
+
 class CostStats(BaseModel):
     usd: Optional[float] = None
     basis: str = Field(
@@ -67,6 +74,11 @@ class CostStats(BaseModel):
         description="local (self-hosted, no per-token price), priced "
         "(configured rate), unknown (hosted model with no rate configured), "
         "langfuse (billed figure read back from the trace).",
+    )
+    cloud_equivalent: Optional[CloudEquivalent] = Field(
+        None,
+        description="For a self-hosted model with a hosted twin: what that "
+        "hosted model would have charged. An estimate, not a bill.",
     )
 
 
@@ -181,6 +193,12 @@ class QueryResponse(BaseModel):
         None, description="Langfuse trace id, for looking up billed cost."
     )
     stats: Optional[QueryStats] = None
+
+
+class FeedbackRequest(BaseModel):
+    trace_id: str = Field(..., pattern=r"^[0-9a-f]{32}$")
+    helpful: bool
+    comment: Optional[str] = Field(None, max_length=500)
 
 
 class TraceCostResponse(BaseModel):

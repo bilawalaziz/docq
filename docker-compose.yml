@@ -71,6 +71,8 @@ services:
     env_file:
       - path: .env
         required: false
+    environment:
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-development}
     depends_on:
       db:
         condition: service_started
@@ -93,6 +95,8 @@ services:
     env_file:
       - path: .env
         required: false
+    environment:
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-development}
     depends_on:
       - db
       - valkey
@@ -207,8 +211,9 @@ services:
         condition: service_started
     ports:
       - "${LANGFUSE_PORT:-3000}:3000"
+    # The Langfuse server's own secrets, kept apart from the app's .env.
     env_file:
-      - path: .env
+      - path: .env.langfuse
         required: false
     networks:
       - app_net
@@ -227,8 +232,9 @@ services:
       - clickhouse
       - minio
       - langfuse-web
+    # The Langfuse server's own secrets, kept apart from the app's .env.
     env_file:
-      - path: .env
+      - path: .env.langfuse
         required: false
     networks:
       - app_net
