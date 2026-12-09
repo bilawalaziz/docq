@@ -7,6 +7,35 @@ from dataclasses import dataclass
 HOSTED_PROVIDERS = frozenset({"openai", "bedrock"})
 
 
+# Amazon Bedrock on-demand, us-east-1, AWS price list of 2026-12-04, USD per million
+# tokens (input, output). Keyed by Ollama tag; bare tags are Ollama's defaults.
+CLOUD_EQUIVALENTS = {
+    "llama3.2:1b": ("Bedrock Llama 3.2 1B Instruct", 0.10, 0.10),
+    "llama3.2:3b": ("Bedrock Llama 3.2 3B Instruct", 0.15, 0.15),
+    "llama3.2": ("Bedrock Llama 3.2 3B Instruct", 0.15, 0.15),
+    "llama3.2:latest": ("Bedrock Llama 3.2 3B Instruct", 0.15, 0.15),
+    "llama3.1:8b": ("Bedrock Llama 3.1 8B Instruct", 0.22, 0.22),
+    "llama3.1": ("Bedrock Llama 3.1 8B Instruct", 0.22, 0.22),
+    "llama3.1:latest": ("Bedrock Llama 3.1 8B Instruct", 0.22, 0.22),
+}
+
+
+def cloud_equivalent(model: str, input_tokens: int, output_tokens: int) -> dict | None:
+    """What a hosted copy of this self-hosted model would have charged."""
+    entry = CLOUD_EQUIVALENTS.get(model.lower())
+    if entry is None:
+        return None
+    priced_as, input_rate, output_rate = entry
+    input_usd = input_tokens * input_rate / 1_000_000
+    output_usd = output_tokens * output_rate / 1_000_000
+    return {
+        "usd": input_usd + output_usd,
+        "input_usd": input_usd,
+        "output_usd": output_usd,
+        "priced_as": priced_as,
+    }
+
+
 @dataclass(frozen=True)
 class Cost:
     usd: float | None

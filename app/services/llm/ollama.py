@@ -34,6 +34,13 @@ class OllamaProvider(LLMProvider):
         # cost_details={},
 
         metadata = {
+            # Not streamed, so the first token is due once the model is loaded
+            # and the prompt evaluated.
+            "time_to_first_token_ms": (
+                response.get("load_duration", 0)
+                + response.get("prompt_eval_duration", 0)
+            )
+            / 1_000_000,
             "done_reason": response.get("done_reason"),
             "total_duration_ms": response.get("total_duration", 0) / 1_000_000,
             "prompt_eval_duration_ms": response.get("prompt_eval_duration", 0)

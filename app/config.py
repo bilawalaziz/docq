@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = "http://langfuse-web:3000"
+    # Comma-separated labels; each question is scored with the nearest by embedding.
+    trace_topics: str = ""
+    trace_topic_min_similarity: float = 0.3
     retriever: str = "hybrid"
     reranker_model: str | None = None
     reranker_candidate_multiplier: int = 2

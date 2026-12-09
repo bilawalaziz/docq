@@ -1,6 +1,9 @@
 from celery import Celery
 
 from app.config import settings
+from app.core.observability import setup_tracing
+
+setup_tracing()
 
 celery_app = Celery("docq", broker=settings.myredis_url, backend=settings.myredis_url)
 

@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timedelta, timezone
 
 from typing import Any, Dict, List, Optional
 from langfuse import get_client, observe
@@ -12,7 +13,7 @@ from app.services.cache.semantic import SemanticCache, fingerprint
 from app.services.guardrails.base import Guard
 from app.services.guardrails.context_guards import fence
 from app.services.llm.base import LLMProvider, LLMUnavailable
-from app.services.llm.pricing import estimate_cost
+from app.services.llm.pricing import HOSTED_PROVIDERS, cloud_equivalent, estimate_cost
 from app.services.qa.confidence import ConfidenceFilter
 from app.services.qa.prompt_manager import PromptManager, PromptNotFound
 from app.services.qa.stats import Stopwatch, summarize_retrieval
@@ -54,25 +55,27 @@ class QAService:
         self.confidence_filter = confidence_filter or ConfidenceFilter()
         self.cache = cache
 
-    @observe
+    @observe(name="run-rag-pipeline", as_type="chain", capture_input=False)
     async def answer_question(
         self,
         query: str,
         top_k: int = 5,
         document_ids: list[str] = None,
-        trace_id: str = None,
     ) -> dict:
         start = time.time()
         watch = Stopwatch()
         guard_violations = {"input": [], "context": [], "output": []}
         cache_state = {"status": "disabled"}
         cutoff = None
+        get_client().update_current_span(
+            input={"question": query, "top_k": top_k, "document_ids": document_ids}
+        )
 
         # Screen the question before it becomes an embedding, a prompt and a
         # trace. Redactions apply to everything downstream.
         if self.input_guard is not None:
             stage = time.time()
-            guarded = self.input_guard.check(query)
+            guarded = self._guard("input-guard", self.input_guard, query)
             watch.record("input_guard", stage, time.time())
             guard_violations["input"] = guarded.violations
             if guarded.violations:
@@ -106,18 +109,31 @@ class QAService:
         if self.cache is not None:
             stage = time.time()
             # One embedding serves both the lookup and, on a miss, the write.
-            prepared = await self.cache.prepare(
-                question=query,
-                model=self.llm_provider.model_name,
-                prompt_fingerprint=fingerprint(template.template),
-                top_k=top_k,
-                document_ids=document_ids,
-            )
-            lookup = (
-                await self.cache.search(prepared.namespace, query, prepared.vector)
-                if prepared is not None
-                else None
-            )
+            with get_client().start_as_current_observation(
+                as_type="embedding",
+                name="embed-question",
+                model=self.cache.embedding_model,
+                input=query,
+            ) as span:
+                prepared = await self.cache.prepare(
+                    question=query,
+                    model=self.llm_provider.model_name,
+                    prompt_fingerprint=fingerprint(template.template),
+                    top_k=top_k,
+                    document_ids=document_ids,
+                )
+                span.update(
+                    output={"dimensions": len(prepared.vector)} if prepared else None
+                )
+            with get_client().start_as_current_observation(
+                as_type="retriever", name="lookup-semantic-cache", input=query
+            ) as span:
+                lookup = (
+                    await self.cache.search(prepared.namespace, query, prepared.vector)
+                    if prepared is not None
+                    else None
+                )
+                span.update(output=self._describe_lookup(lookup))
             watch.record("cache_lookup", stage, time.time())
             if lookup is not None and lookup.hit is not None:
                 hit = lookup.hit
@@ -144,11 +160,8 @@ class QAService:
                 # Not safe to reuse or store this time; the request runs uncached.
                 prepared = None
 
-        # Retrieve
         stage = time.time()
-        results = await self.retriever.retrieve(
-            query, top_k=top_k, filter_doc_ids=document_ids
-        )
+        results = await self._retrieve(query, top_k, document_ids)
         watch.record("retrieval", stage, time.time())
         if not results:
             return {
@@ -163,7 +176,11 @@ class QAService:
         # Drop weak candidates before they are paid for. Everything surviving
         # here goes into the prompt and is billed per token.
         stage = time.time()
-        cutoff = self.confidence_filter.apply(results)
+        with get_client().start_as_current_observation(
+            name="apply-confidence-cutoff"
+        ) as span:
+            cutoff = self.confidence_filter.apply(results)
+            span.update(output=cutoff.as_dict())
         watch.record("confidence", stage, time.time())
         if cutoff.abstained:
             logger.info(
@@ -186,7 +203,14 @@ class QAService:
         # Build context, screening each chunk on the way in. Retrieved text is
         # the injection vector the input guard cannot see.
         stage = time.time()
-        context, context_violations = self._build_context(results)
+        with get_client().start_as_current_observation(
+            as_type="guardrail", name="context-guard"
+        ) as span:
+            context, context_violations = self._build_context(results)
+            span.update(
+                output={"chunks": len(results), "violations": context_violations},
+                level="WARNING" if context_violations else "DEFAULT",
+            )
         watch.record("context_guard", stage, time.time())
         guard_violations["context"] = context_violations
 
@@ -208,7 +232,7 @@ class QAService:
         # so this is the pass that matters for a private-document product.
         if self.output_guard is not None:
             stage = time.time()
-            guarded = self.output_guard.check(answer)
+            guarded = self._guard("output-guard", self.output_guard, answer)
             watch.record("output_guard", stage, time.time())
             guard_violations["output"] = guarded.violations
             if guarded.violations:
@@ -247,16 +271,20 @@ class QAService:
 
         # Only clean answers are stored; a failed LLM call raises before here.
         if self.cache is not None and prepared is not None and generated:
-            await self.cache.remember(
-                namespace=prepared.namespace,
-                question=query,
-                answer=answer,
-                sources=sources,
-                tokens=stats["tokens"]["total"],
-                usd=stats["cost"]["usd"],
-                cost_basis=stats["cost"]["basis"],
-                vector=prepared.vector,
-            )
+            with get_client().start_as_current_observation(
+                name="store-in-semantic-cache"
+            ) as span:
+                span.update(output={"namespace": prepared.namespace})
+                await self.cache.remember(
+                    namespace=prepared.namespace,
+                    question=query,
+                    answer=answer,
+                    sources=sources,
+                    tokens=stats["tokens"]["total"],
+                    usd=stats["cost"]["usd"],
+                    cost_basis=stats["cost"]["basis"],
+                    vector=prepared.vector,
+                )
 
         return {
             "answer": answer,
@@ -284,6 +312,11 @@ class QAService:
             self.input_price_per_mtok,
             self.output_price_per_mtok,
         )
+        cost = cost.as_dict()
+        if cost["basis"] == "local" and output_tokens:
+            cost["cloud_equivalent"] = cloud_equivalent(
+                self.llm_provider.model_name, input_tokens, output_tokens
+            )
         return {
             "timings_ms": watch.as_dict((time.time() - start) * 1000),
             "retrieval": summarize_retrieval(
@@ -296,7 +329,7 @@ class QAService:
                 "output": output_tokens,
                 "total": (usage or {}).get("total", input_tokens + output_tokens),
             },
-            "cost": cost.as_dict(),
+            "cost": cost,
             "model": {
                 "provider": self.provider_name,
                 "name": self.llm_provider.model_name,
@@ -306,7 +339,7 @@ class QAService:
             "confidence": cutoff.as_dict() if cutoff is not None else None,
         }
 
-    @observe
+    @observe(name="search-passages", as_type="chain")
     async def search(
         self,
         query: str,
@@ -323,7 +356,7 @@ class QAService:
         start = time.time()
 
         if self.input_guard is not None:
-            guarded = self.input_guard.check(query)
+            guarded = self._guard("input-guard", self.input_guard, query)
             if guarded.violations:
                 logger.warning(
                     "input guard triggered on search",
@@ -342,9 +375,7 @@ class QAService:
                 }
             query = guarded.text
 
-        results = await self.retriever.retrieve(
-            query, top_k=top_k, filter_doc_ids=document_ids
-        )
+        results = await self._retrieve(query, top_k, document_ids)
         # The same cutoff applies here. A caller that is itself a model pays for
         # every chunk it is handed, so passing back passages retrieval judged
         # irrelevant just moves the waste one process along.
@@ -367,6 +398,85 @@ class QAService:
             ],
             "processing_time_ms": (time.time() - start) * 1000,
             "blocked": False,
+        }
+
+    @staticmethod
+    def _guard(name: str, guard, text: str):
+        with get_client().start_as_current_observation(
+            as_type="guardrail", name=name, input=text
+        ) as span:
+            result = guard.check(text)
+            span.update(
+                output={
+                    "violations": result.violations,
+                    "severity": result.severity,
+                    "blocked": result.blocked,
+                },
+                level="WARNING" if result.violations else "DEFAULT",
+            )
+        return result
+
+    async def _retrieve(self, query: str, top_k: int, document_ids) -> list:
+        with get_client().start_as_current_observation(
+            as_type="retriever",
+            name="retrieve-context",
+            input={"query": query, "top_k": top_k, "document_ids": document_ids},
+            metadata={"retriever": type(self.retriever).__name__},
+        ) as span:
+            results = await self.retriever.retrieve(
+                query, top_k=top_k, filter_doc_ids=document_ids
+            )
+            # Chunk text goes into the generation's prompt; here only what ranks it.
+            span.update(
+                output=[
+                    {
+                        "chunk_id": str(c.chunk_id),
+                        "document": c.document_name,
+                        "score": c.score,
+                        "relevance": c.relevance,
+                        "preview": clean_text(c.text)[:120],
+                    }
+                    for c in results
+                ]
+            )
+        return results
+
+    def _generation_cost(self, usage: dict) -> tuple[dict | None, dict]:
+        """Cost to record on the generation, and where the figure comes from."""
+        input_tokens = usage.get("input", 0)
+        output_tokens = usage.get("output", 0)
+        if self.provider_name.lower() in HOSTED_PROVIDERS:
+            cost = estimate_cost(
+                self.provider_name,
+                input_tokens,
+                output_tokens,
+                self.input_price_per_mtok,
+                self.output_price_per_mtok,
+            )
+            if cost.usd is None:
+                # Left to Langfuse's own price for the model, if it has one.
+                return None, {}
+            return {"total": cost.usd}, {"cost_basis": "configured-rate"}
+        twin = cloud_equivalent(
+            self.llm_provider.model_name, input_tokens, output_tokens
+        )
+        if twin is None:
+            return None, {"cost_basis": "local-unpriced"}
+        return (
+            {"input": twin["input_usd"], "output": twin["output_usd"]},
+            {"cost_basis": "cloud-equivalent", "priced_as": twin["priced_as"]},
+        )
+
+    @staticmethod
+    def _describe_lookup(lookup) -> dict:
+        if lookup is None:
+            return {"status": "bypass"}
+        if lookup.hit is not None:
+            return lookup.hit.as_dict()
+        return {
+            "status": lookup.status,
+            "similarity": lookup.similarity,
+            "reason": lookup.reason,
         }
 
     def _build_context(self, chunks: List[ChunkResult]) -> tuple[str, list[str]]:
@@ -432,9 +542,10 @@ class QAService:
         langfuse = get_client()
         gen_span_kwargs = {
             "as_type": "generation",
-            "name": "llm-answer",
+            "name": "generate-answer",
             "model": self.llm_provider.model_name,
-            "input": {"query": query, "context": context, "prompt": prompt},
+            "input": [{"role": "user", "content": prompt}],
+            "metadata": {"provider": self.provider_name},
         }
 
         if langfuse_prompt is not None:
@@ -445,23 +556,32 @@ class QAService:
         with langfuse.start_as_current_observation(**gen_span_kwargs) as gen_span:
             try:
                 logger.info(f"calling llm model {self.llm_provider.model_name}")
+                started = datetime.now(timezone.utc)
                 answer, usage, metadata = await self.llm_provider.generate(prompt)
+                cost_details, cost_note = self._generation_cost(usage or {})
+                ttft_ms = (metadata or {}).get("time_to_first_token_ms")
                 if gen_span:
                     gen_span.update(
-                        output=answer, usage_details=usage, metadata=metadata
+                        output=answer,
+                        usage_details=usage,
+                        cost_details=cost_details,
+                        completion_start_time=(
+                            started + timedelta(milliseconds=ttft_ms)
+                            if ttft_ms is not None
+                            else None
+                        ),
+                        metadata={**(metadata or {}), **cost_note},
                     )
                 return answer, usage
             except Exception as e:
                 logger.exception("failed llm call", model=self.llm_provider.model_name)
                 if gen_span:
-                    gen_span.update(output=str(e), status_message="error")
+                    gen_span.update(
+                        level="ERROR", status_message=f"{type(e).__name__}: {e}"
+                    )
                 # An error string would be shown with sources and cached.
                 raise LLMUnavailable(self.llm_provider.model_name) from e
-            finally:
-                if gen_span:
-                    gen_span.end()
 
-    @observe
     def _prepare_sources(self, chunks: List[ChunkResult]) -> List[Dict[str, Any]]:
         return [
             {

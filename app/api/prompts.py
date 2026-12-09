@@ -1,4 +1,3 @@
-import uuid
 import yaml
 from fastapi import APIRouter, HTTPException, File, Request, UploadFile, Depends
 from fastapi.responses import JSONResponse
@@ -29,31 +28,14 @@ async def create_prompt(
 ):
     """create prompt from user file"""
     langfuse = service.client
-    logger.info("!!!received redirected request!!!")
-    trace_id = langfuse.create_trace_id()
-    user_id = request.headers.get("X-User-Id", "testuser")
-    session_id = request.headers.get("X-Session-Id", str(uuid.uuid4()))
-
     with langfuse.start_as_current_observation(
-        trace_context={"trace_id": trace_id},
-        name="docq-prompt",
-        level="DEFAULT",
-        metadata={
-            "client_ip": request.client.host if request.client else "unknown",
-            "user_id": user_id,
-            "tags": ["docq"],
-        },
+        name="create-prompt", input={"file": prompt_file.filename}
     ) as span:
         with propagate_attributes(
-            user_id=user_id,
-            session_id=session_id,
+            user_id=request.headers.get("X-User-Id"),
+            tags=["prompt-admin"],
         ):
             try:
-                # Get the current observation ID
-                observation_id = langfuse.get_current_observation_id()
-                logger.info(
-                    f"!!!received redirected request with observation-id[{observation_id}]!!!"
-                )
                 if not prompt_file.filename.endswith((".yaml", ".yaml")):
                     raise HTTPException(
                         status_code=400,
@@ -97,10 +79,7 @@ async def create_prompt(
 
             except Exception as e:
                 logger.exception("prompt creation failed")
-                span.update(
-                    output={"error": str(e)}, level="ERROR", status_message="error"
-                )
-                langfuse.flush()
+                span.update(level="ERROR", status_message=type(e).__name__)
                 raise HTTPException(
                     status_code=500,
                     detail="Internal server error while creating prompt.",
