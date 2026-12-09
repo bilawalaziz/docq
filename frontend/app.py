@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import time
 import uuid
@@ -27,6 +28,15 @@ st.set_page_config(page_title="DocQ – Document Q&A", layout="wide")
 def _pending_logins() -> oidc_login.PendingLogins:
     # Shared across sessions: the provider's redirect arrives in a new one.
     return oidc_login.PendingLogins()
+
+
+def _redirect(url: str, label: str) -> None:
+    st.html(
+        f"<script>window.location.replace({json.dumps(url)})</script>",
+        unsafe_allow_javascript=True,
+    )
+    st.markdown(f'<a href="{html.escape(url)}" target="_self">{label}</a>', unsafe_allow_html=True)
+    st.stop()
 
 
 def _end_session(reason: str) -> None:
@@ -70,8 +80,17 @@ def _require_login() -> None:
             else:
                 st.rerun()
     elif "error" in params:
-        st.error(f"Sign-in failed: {params.get('error_description', params['error'])}")
+        if params["error"] not in oidc_login.SILENT_LOGIN_ERRORS:
+            st.error(f"Sign-in failed: {params.get('error_description', params['error'])}")
         st.query_params.clear()
+    elif not notice and not st.session_state.get("signed_out"):
+        # The session lives only in this page, so a refresh lands here; prompt=none
+        # gets a fresh sign-in from the provider's own session without a login page.
+        state, challenge = _pending_logins().start()
+        _redirect(
+            oidc_login.authorization_url(OIDC, state, challenge, prompt="none"),
+            "Signing you in…",
+        )
 
     state, challenge = _pending_logins().start()
     url = oidc_login.authorization_url(OIDC, state, challenge)
@@ -482,8 +501,13 @@ with st.sidebar:
         who = oidc_login.unverified_claims(st.session_state.tokens.get("id_token", ""))
         st.caption(f"Signed in as {who.get('email') or who.get('preferred_username') or 'unknown'}")
         if st.button("Sign out"):
-            # Local only: the provider's session stays open.
-            del st.session_state["tokens"]
+            tokens = st.session_state.pop("tokens")
+            url = oidc_login.logout_url(OIDC, tokens.get("id_token"))
+            if url:
+                _redirect(url, "Signing you out…")
+            # Without an end-session URL the provider's session stays open, so only
+            # this page is signed out: a refresh signs back in.
+            st.session_state.signed_out = True
             st.rerun()
 
     st.header("Upload a PDF")

@@ -167,7 +167,10 @@ ID tokens are refused.
 | `cognito` | `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` |
 
 The UI signs in with authorization code + PKCE as a public client
-([frontend/oidc_login.py](frontend/oidc_login.py)). Locally the provider is Keycloak
+([frontend/oidc_login.py](frontend/oidc_login.py)). Tokens stay on the server, in
+the page's session, so a refresh signs in again quietly (`prompt=none`) while the
+provider's session lasts. Set `OIDC_END_SESSION_URL` so Sign out ends that session
+too; without it Sign out covers only the open page. Locally the provider is Keycloak
 (`--profile auth`, realm in [keycloak/docq-realm.json](keycloak/docq-realm.json)), and
 `--profile tls` adds local HTTPS through Caddy. Cognito works with the same UI and
 API. Verified against the local Keycloak; not yet run against a live Cognito pool.
