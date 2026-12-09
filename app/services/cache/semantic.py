@@ -174,7 +174,11 @@ class SemanticCache:
         return _normalize(list(result))
 
     async def search(
-        self, namespace: str, question: str, vector: list[float] | None = None
+        self,
+        namespace: str,
+        question: str,
+        vector: list[float] | None = None,
+        count: bool = True,
     ) -> Lookup:
         if vector is None:
             try:
@@ -202,8 +206,9 @@ class SemanticCache:
         best = max(fresh, key=lambda c: c.similarity, default=None)
         best_similarity = best.similarity if best else None
         if best is None or best.similarity < self.threshold:
-            await self._count({MISSES: 1})
-            metrics.record_lookup(hit=False)
+            if count:
+                await self._count({MISSES: 1})
+                metrics.record_lookup(hit=False)
             logger.info(
                 "semantic cache miss",
                 similarity=best_similarity,
@@ -219,8 +224,9 @@ class SemanticCache:
         if usd is not None:
             counters[USD_AVOIDED] = float(usd)
             counters[PRICED_HITS] = 1
-        await self._count(counters)
-        metrics.record_lookup(hit=True)
+        if count:
+            await self._count(counters)
+            metrics.record_lookup(hit=True)
         logger.info(
             "semantic cache hit",
             similarity=best.similarity,

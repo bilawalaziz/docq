@@ -195,6 +195,35 @@ class QueryResponse(BaseModel):
     stats: Optional[QueryStats] = None
 
 
+class EstimateRange(BaseModel):
+    low: float
+    expected: float
+    high: float
+
+
+class EstimateTokens(BaseModel):
+    input: int
+    output: EstimateRange
+
+
+class EstimateCost(BaseModel):
+    basis: str = Field(..., description="local, priced, unknown, or none when nothing is generated.")
+    usd: Optional[EstimateRange] = None
+    cloud_equivalent_usd: Optional[EstimateRange] = None
+    priced_as: Optional[str] = None
+
+
+class QueryEstimate(BaseModel):
+    path: str = Field(..., description="generate, cache_hit, abstain, no_results or blocked.")
+    measured_ms: float = Field(..., description="Time the pre-generation stages took just now.")
+    seconds: Optional[EstimateRange] = Field(
+        None, description="Absent until this model has answered at least once."
+    )
+    tokens: Optional[EstimateTokens] = None
+    cost: EstimateCost
+    history_samples: int = Field(..., description="Past generations the estimate is based on.")
+
+
 class FeedbackRequest(BaseModel):
     trace_id: str = Field(..., pattern=r"^[0-9a-f]{32}$")
     helpful: bool

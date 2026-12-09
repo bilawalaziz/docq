@@ -5,6 +5,7 @@ from fastapi.responses import RedirectResponse
 from app.api.schemas.query import (
     CacheSummary,
     FeedbackRequest,
+    QueryEstimate,
     QueryRequest,
     QueryResponse,
     TraceCostResponse,
@@ -111,6 +112,34 @@ async def cache_invalidate(entry_id: str):
     if not removed:
         raise HTTPException(status_code=404, detail="No cached answer with that id.")
     return {"enabled": True, "removed": True}
+
+
+@router.post("/estimate", response_model=QueryEstimate)
+async def estimate_query(
+    req: QueryRequest,
+    request: Request,
+    background: BackgroundTasks,
+    qa_service: QAService = Depends(get_qa_service),
+    claims: dict | None = Depends(require_auth),
+):
+    """Expected time and cost of answering, without calling the model."""
+    langfuse = get_client()
+    doc_ids = [str(doc_id) for doc_id in req.document_ids] if req.document_ids else None
+    background.add_task(langfuse.flush)
+    with langfuse.start_as_current_observation(
+        name="estimate-query",
+        input={"question": req.question, "top_k": req.top_k, "document_ids": doc_ids},
+    ) as span:
+        with propagate_attributes(
+            user_id=claims["sub"] if claims else request.headers.get("X-User-Id"),
+            session_id=request.headers.get("X-Session-Id"),
+            tags=["estimate"],
+        ):
+            result = await qa_service.estimate(
+                query=req.question, top_k=req.top_k, document_ids=doc_ids
+            )
+            span.update(output={k: result[k] for k in ("path", "seconds", "cost")})
+            return QueryEstimate(**result)
 
 
 @router.post("", response_model=QueryResponse)

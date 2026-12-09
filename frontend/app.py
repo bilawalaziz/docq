@@ -1,3 +1,4 @@
+import concurrent.futures
 import html
 import json
 import os
@@ -10,6 +11,7 @@ import streamlit as st
 # Sibling import, not `from frontend import ...`: the image copies the contents
 # of frontend/ to /app and runs `streamlit run app.py`, so there is no
 # `frontend` package at runtime.
+import answer_progress
 import cost_poll
 import oidc_login
 import upload_progress
@@ -340,6 +342,114 @@ def render_headline(result: dict, stats: dict, retrieval: dict, timings: dict) -
         delta_color="off",
         help=cost_note + note_suffix,
     )
+
+
+def fetch_estimate(payload: dict) -> dict | None:
+    try:
+        response = api_post("/query/estimate", json=payload, headers=HEADERS)
+    except requests.RequestException:
+        return None
+    return response.json() if response.status_code == 200 else None
+
+
+def ask_with_progress(payload: dict, estimate: dict | None) -> requests.Response:
+    """POST /query in a thread while the worm crawls; auth is resolved here first."""
+    kwargs = _with_auth({"json": payload, "headers": dict(HEADERS)})
+    track, status = st.empty(), st.empty()
+    track.html(answer_progress.track(estimate))
+    start = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(
+            requests.post, f"{API_BASE}/query", timeout=REQUEST_TIMEOUT, **kwargs
+        )
+        while not future.done():
+            status.caption(answer_progress.caption(time.monotonic() - start, estimate))
+            time.sleep(0.25)
+    track.empty()
+    status.empty()
+    return _checked(future.result())
+
+
+def _cost_value(cost: dict) -> tuple[float | None, str]:
+    twin = cost.get("cloud_equivalent_usd") or cost.get("cloud_equivalent")
+    if cost.get("basis") == "local" and twin:
+        return twin.get("expected", twin.get("usd")), "cloud-equivalent"
+    usd = cost.get("usd")
+    if isinstance(usd, dict):
+        usd = usd.get("expected")
+    return usd, cost.get("basis", "")
+
+
+def render_estimate(est: dict) -> None:
+    """What the Ask button would cost, before it is pressed."""
+    path = est["path"]
+    seconds = est.get("seconds") or {}
+    if path == "cache_hit":
+        st.info(
+            f"Likely answered from the cache: about {est['measured_ms']:.0f} ms, no generation, $0."
+        )
+        return
+    if path in ("abstain", "no_results"):
+        st.info(
+            "Nothing in your documents is relevant enough, so no answer would be "
+            f"generated: about {est['measured_ms']:.0f} ms, $0."
+        )
+        return
+    if path == "blocked":
+        st.warning(
+            "The input guard would block this question; nothing would be generated."
+        )
+        return
+
+    tokens = est["tokens"]
+    cost = est["cost"]
+    usd, basis = _cost_value(cost)
+    columns = st.columns(3)
+    columns[0].metric(
+        "Estimated time", f"{seconds['expected']:.1f} s" if seconds else "n/a"
+    )
+    columns[1].metric(
+        "Estimated tokens",
+        f"{tokens['input']:,} + ~{tokens['output']['expected']:.0f}",
+        help="Prompt tokens, counted from the real prompt, plus expected answer tokens.",
+    )
+    columns[2].metric("Estimated cost", f"${usd:.6f}" if usd is not None else "n/a")
+    notes = []
+    if seconds:
+        notes.append(f"time {seconds['low']:.1f}–{seconds['high']:.1f} s")
+    notes.append(
+        f"answer {tokens['output']['low']:.0f}–{tokens['output']['high']:.0f} tokens"
+    )
+    if basis == "cloud-equivalent":
+        notes.append(f"self-hosted, so $0 billed; priced as {cost.get('priced_as')}")
+    samples = est.get("history_samples", 0)
+    notes.append(
+        f"based on the last {samples} answers from this model"
+        if samples
+        else "no answers from this model yet, so time is unknown and answer length is a default"
+    )
+    st.caption("Likely range (8 in 10 answers): " + " · ".join(notes))
+
+
+def render_estimate_check(est: dict, result: dict) -> None:
+    stats = result.get("stats") or {}
+    seconds = est.get("seconds")
+    parts = []
+    if seconds:
+        parts.append(
+            f"time {seconds['expected']:.1f} s → {result.get('processing_time_ms', 0) / 1000:.1f} s"
+        )
+    if est.get("tokens"):
+        parts.append(
+            f"answer tokens {est['tokens']['output']['expected']:.0f} → "
+            f"{stats.get('tokens', {}).get('output', 0)}"
+        )
+    est_usd, _ = _cost_value(est.get("cost") or {})
+    actual_usd, _ = _cost_value(stats.get("cost") or {})
+    if est_usd is not None and actual_usd is not None:
+        parts.append(f"cost ${est_usd:.6f} → ${actual_usd:.6f}")
+    if parts:
+        st.caption("Estimate → actual: " + " · ".join(parts))
 
 
 def render_feedback(trace_id: str | None) -> None:
@@ -711,18 +821,49 @@ with tab_ask:
                 help="Leave empty to search everything.",
             )
 
-        submitted = st.form_submit_button("Ask", type="primary")
+        col_ask, col_estimate, _ = st.columns([1, 3, 4])
+        submitted = col_ask.form_submit_button("Ask", type="primary")
+        estimated = col_estimate.form_submit_button("Estimate time and cost")
 
-    if submitted and not question.strip():
+    request_key = (question.strip(), top_k, tuple(selected))
+    payload = {"question": question, "top_k": top_k}
+    if selected:
+        payload["document_ids"] = selected
+
+    if (submitted or estimated) and not question.strip():
         st.warning("Enter a question first.")
+    elif estimated:
+        try:
+            with st.spinner("Estimating..."):
+                response = api_post("/query/estimate", json=payload, headers=HEADERS)
+            if response.status_code == 200:
+                st.session_state.estimate = {
+                    "key": request_key,
+                    "result": response.json(),
+                }
+                st.session_state.estimate_fresh = True
+            else:
+                st.error(f"Estimate failed: {response.text}")
+        except requests.RequestException as exc:
+            st.error(f"Could not reach the API at {API_BASE}: {exc}")
     elif submitted:
-        payload = {"question": question, "top_k": top_k}
-        if selected:
-            payload["document_ids"] = selected
+        estimate = st.session_state.get("estimate")
+        # An estimate shown before an earlier answer may no longer hold, e.g. now a cache hit.
+        if not (
+            estimate
+            and estimate["key"] == request_key
+            and st.session_state.get("estimate_fresh")
+        ):
+            result = fetch_estimate(payload)
+            estimate = {"key": request_key, "result": result} if result else None
+            st.session_state.estimate = estimate
+        st.session_state.estimate_fresh = False
+        st.session_state.answer_estimate = estimate["result"] if estimate else None
 
         try:
-            with st.spinner("Searching your documents..."):
-                response = api_post("/query", json=payload, headers=HEADERS)
+            response = ask_with_progress(
+                payload, estimate["result"] if estimate else None
+            )
 
             if response.status_code == 200:
                 # Held in session state rather than rendered straight from the
@@ -737,8 +878,17 @@ with tab_ask:
             st.session_state.pop("last_answer", None)
             st.error(f"Could not reach the API at {API_BASE}: {exc}")
 
+    estimate = st.session_state.get("estimate")
     answer = st.session_state.get("last_answer")
+    if (
+        estimate
+        and estimate["key"] == request_key
+        and st.session_state.get("estimate_fresh")
+    ):
+        render_estimate(estimate["result"])
     if answer:
+        if st.session_state.get("answer_estimate"):
+            render_estimate_check(st.session_state.answer_estimate, answer)
         render_answer(answer)
 
 with tab_library:

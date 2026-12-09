@@ -61,6 +61,24 @@ answer + stats         sources, relevance, timings, tokens, cost
 | `unknown` | Hosted model with no rate set; shown as `n/a`, never $0 |
 | `langfuse` | Langfuse's own figure, which the UI fills in once the trace is ingested |
 
+### Estimate before asking
+
+`POST /query/estimate` (the UI's **Estimate time and cost** button) runs every stage
+except the model call: input guard, cache lookup, retrieval, cutoff and prompt
+rendering. It returns the path the question would take (`generate`, `cache_hit`,
+`abstain`, `no_results`, `blocked`) with time, tokens and cost.
+
+- Input tokens come from the real prompt. Answer length and the model's speed
+  (prompt and answer ms per token) come from its last 200 answers, kept in Valkey.
+- Time and answer tokens are a range covering 8 in 10 answers. Model load time is
+  left out, so one cold start does not skew the rate.
+- Lookups made to estimate do not count towards the cache hit rate.
+- While an answer is generated, the UI shows progress against the estimate.
+
+Median error over 20 questions with `llama3.2:1b`, after 10 answers of history:
+input tokens 2.5%, cost 5–9% (the prompt dominates it), time about 40%, because
+answers ran from 40 to 450 tokens.
+
 ### Confidence cutoff
 
 Scores are normalised within each result set, so the best chunk always scores 1.0.
