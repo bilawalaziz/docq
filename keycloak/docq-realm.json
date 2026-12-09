@@ -20,6 +20,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
       "redirectUris": ["http://localhost:8501/*", "https://localhost:8445/*"],
       "webOrigins": ["http://localhost:8501", "https://localhost:8445"],
       "attributes": {

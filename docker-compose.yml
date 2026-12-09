@@ -41,13 +41,27 @@ services:
     networks:
       - app_net
 
-  redis:
-    image: redis:7-alpine
-    command: redis-server --requirepass ${REDIS_AUTH:-mystrongpassword}
+  # Celery, progress and Langfuse in db 0; semantic cache (search module) in db 1.
+  valkey:
+    image: valkey/valkey-bundle:9.2.1-alpine@sha256:db8a51041a21e9856b92379e65de57f2832ae75600219c8dfe564501fa70a75f
+    # noeviction: Langfuse and Celery queues must not be evicted.
+    command: valkey-server --requirepass ${REDIS_AUTH:-mystrongpassword} --save 60 1
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    environment:
+      VALKEY_PASSWORD: ${REDIS_AUTH:-mystrongpassword}
     networks:
-      - app_net
+      app_net:
+        # Existing MYREDIS_URL / Langfuse settings point at host "redis".
+        aliases:
+          - redis
 
   api:
     build: .
@@ -55,12 +69,13 @@ services:
     ports:
       - "8000:8000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     depends_on:
       db:
         condition: service_started
-      redis:
-        condition: service_started
+      valkey:
+        condition: service_healthy
     volumes:
       - .:/app
       - hf_cache:/root/.cache/huggingface
@@ -76,10 +91,11 @@ services:
       --concurrency=1
       --max-tasks-per-child=5
     env_file:
-      - .env
+      - path: .env
+        required: false
     depends_on:
       - db
-      - redis
+      - valkey
     volumes:
       - .:/app
       - hf_cache:/root/.cache/huggingface
@@ -183,8 +199,8 @@ services:
     depends_on:
       db:
         condition: service_started
-      redis:
-        condition: service_started
+      valkey:
+        condition: service_healthy
       clickhouse:
         condition: service_started
       minio:
@@ -192,7 +208,8 @@ services:
     ports:
       - "${LANGFUSE_PORT:-3000}:3000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     networks:
       - app_net
     restart: unless-stopped
@@ -206,12 +223,13 @@ services:
     image: ghcr.io/langfuse/langfuse-worker:latest
     depends_on:
       - db
-      - redis
+      - valkey
       - clickhouse
       - minio
       - langfuse-web
     env_file:
-      - .env
+      - path: .env
+        required: false
     networks:
       - app_net
     restart: unless-stopped
@@ -224,7 +242,8 @@ services:
     ports:
       - "${STREAMLIT_PORT:-8501}:8501"
     env_file:
-      - .env.frontend
+      - path: .env.frontend
+        required: false
     networks:
       - app_net
 
@@ -268,6 +287,7 @@ services:
 
 volumes:
   caddy_data:
+  valkey_data:
   hf_cache:
   chroma_data:
   pgdata:

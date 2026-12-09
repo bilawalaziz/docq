@@ -1,9 +1,7 @@
-# Vectors and answers live in separate hashes: a lookup scores every vector
-# but reads at most one answer.
-
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -28,52 +26,99 @@ class StoredEntry:
     """One cached answer. ``vector`` is L2-normalised at write time."""
 
     entry_id: str
-    vector: bytes
+    vector: list[float]
     payload: dict = field(default_factory=dict)
     created_at: float = 0.0
 
 
-class CacheStore(Protocol):
-    async def vectors(self, namespace: str) -> list[tuple[str, bytes, float]]: ...
+@dataclass(frozen=True)
+class Candidate:
+    entry_id: str
+    similarity: float
+    created_at: float
+    payload: dict | None
 
-    async def payload(self, namespace: str, entry_id: str) -> dict | None: ...
+
+class CacheStore(Protocol):
+    """Backends raise on failure; SemanticCache decides that a failure is a miss."""
+
+    async def nearest(
+        self, namespace: str, vector: list[float], k: int
+    ) -> list[Candidate]: ...
 
     async def add(
-        self, namespace: str, entry: StoredEntry, max_entries: int
+        self, namespace: str, entry: StoredEntry, max_entries: int, ttl_seconds: float
     ) -> None: ...
+
+    async def invalidate(self, entry_id: str) -> bool: ...
+
+    async def clear_namespace(self, namespace: str) -> int: ...
+
+    async def clear(self) -> int: ...
 
     async def incr(self, counters: dict[str, float]) -> None: ...
 
     async def counters(self) -> dict[str, float]: ...
 
-    async def clear(self) -> int: ...
+    async def ping(self) -> bool: ...
 
 
 class MemoryCacheStore:
-    """Process-local backend. Loses everything on restart, which is fine for
-    tests and makes the cache a no-op across workers rather than a wrong one."""
+    """Process-local backend for tests and for running without Valkey."""
 
     def __init__(self):
         self._entries: dict[str, dict[str, StoredEntry]] = {}
         self._counters: dict[str, float] = {}
 
-    async def vectors(self, namespace: str) -> list[tuple[str, bytes, float]]:
-        return [
-            (e.entry_id, e.vector, e.created_at)
+    async def nearest(
+        self, namespace: str, vector: list[float], k: int
+    ) -> list[Candidate]:
+        import numpy as np
+
+        entries = [
+            e
             for e in self._entries.get(namespace, {}).values()
+            if len(e.vector) == len(vector)
+        ]
+        if not entries:
+            return []
+        matrix = np.asarray([e.vector for e in entries], dtype="float32")
+        # Both sides are unit vectors, so the dot product is the cosine.
+        scores = matrix @ np.asarray(vector, dtype="float32")
+        order = np.argsort(-scores)[:k]
+        return [
+            Candidate(
+                entry_id=entries[i].entry_id,
+                similarity=float(scores[i]),
+                created_at=entries[i].created_at,
+                payload=entries[i].payload,
+            )
+            for i in order
         ]
 
-    async def payload(self, namespace: str, entry_id: str) -> dict | None:
-        entry = self._entries.get(namespace, {}).get(entry_id)
-        return entry.payload if entry else None
-
-    async def add(self, namespace: str, entry: StoredEntry, max_entries: int) -> None:
+    async def add(
+        self, namespace: str, entry: StoredEntry, max_entries: int, ttl_seconds: float
+    ) -> None:
         bucket = self._entries.setdefault(namespace, {})
         bucket[entry.entry_id] = entry
         if max_entries > 0 and len(bucket) > max_entries:
             oldest = sorted(bucket.values(), key=lambda e: e.created_at)
             for stale in oldest[: len(bucket) - max_entries]:
                 bucket.pop(stale.entry_id, None)
+
+    async def invalidate(self, entry_id: str) -> bool:
+        for bucket in self._entries.values():
+            if bucket.pop(entry_id, None) is not None:
+                return True
+        return False
+
+    async def clear_namespace(self, namespace: str) -> int:
+        return len(self._entries.pop(namespace, {}))
+
+    async def clear(self) -> int:
+        removed = sum(len(bucket) for bucket in self._entries.values())
+        self._entries.clear()
+        return removed
 
     async def incr(self, counters: dict[str, float]) -> None:
         for name, amount in counters.items():
@@ -82,20 +127,21 @@ class MemoryCacheStore:
     async def counters(self) -> dict[str, float]:
         return dict(self._counters)
 
-    async def clear(self) -> int:
-        removed = sum(len(bucket) for bucket in self._entries.values())
-        self._entries.clear()
-        return removed
+    async def ping(self) -> bool:
+        return True
 
 
-class RedisCacheStore:
-    """Shared backend. Every method degrades to a miss on connection failure:
-    a cache that raises is worse than no cache, since it converts a latency
-    optimisation into an outage."""
+class ValkeySearchCacheStore:
+    """One hash per entry in a valkey-search HNSW index; a ZSET per namespace for the cap."""
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, index_name: str, dim: int, client=None):
         self._url = url
-        self._client = None
+        self._client = client
+        self.index_name = index_name
+        self.dim = dim
+        self._entry_prefix = f"{PREFIX}:{index_name}:e:"
+        self._age_prefix = f"{PREFIX}:{index_name}:z:"
+        self._index_ready = False
 
     def _connect(self):
         if self._client is None:
@@ -104,99 +150,167 @@ class RedisCacheStore:
             self._client = aioredis.from_url(self._url)
         return self._client
 
-    def _keys(self, namespace: str) -> tuple[str, str, str]:
-        return (
-            f"{PREFIX}:v:{namespace}",
-            f"{PREFIX}:p:{namespace}",
-            f"{PREFIX}:z:{namespace}",
-        )
+    async def ensure_index(self) -> None:
+        if self._index_ready:
+            return
+        from redis.commands.search.field import NumericField, TagField, VectorField
+        from redis.commands.search.index_definition import IndexDefinition, IndexType
+        from redis.exceptions import ResponseError
 
-    async def vectors(self, namespace: str) -> list[tuple[str, bytes, float]]:
-        vkey, _, zkey = self._keys(namespace)
-        try:
-            client = self._connect()
-            raw = await client.hgetall(vkey)
-            if not raw:
-                return []
-            ages = await client.zrange(zkey, 0, -1, withscores=True)
-            created = {member.decode(): score for member, score in ages}
-            return [
-                (
-                    entry_id.decode(),
-                    vector,
-                    created.get(entry_id.decode(), 0.0),
+        client = self._connect()
+        existing = await client.execute_command("FT._LIST")
+        names = {n.decode() if isinstance(n, bytes) else n for n in existing}
+        if self.index_name not in names:
+            try:
+                await client.ft(self.index_name).create_index(
+                    [
+                        TagField("ns"),
+                        NumericField("created"),
+                        VectorField(
+                            "embedding",
+                            "HNSW",
+                            {
+                                "TYPE": "FLOAT32",
+                                "DIM": self.dim,
+                                "DISTANCE_METRIC": "COSINE",
+                            },
+                        ),
+                    ],
+                    definition=IndexDefinition(
+                        prefix=[self._entry_prefix], index_type=IndexType.HASH
+                    ),
                 )
-                for entry_id, vector in raw.items()
-            ]
-        except Exception as exc:
-            logger.warning("semantic cache read failed", error=str(exc))
-            return []
+                logger.info(
+                    "semantic cache index created", index=self.index_name, dim=self.dim
+                )
+            except ResponseError as exc:
+                # Another worker created it between our check and our create.
+                if "exist" not in str(exc).lower():
+                    raise
+        self._index_ready = True
 
-    async def payload(self, namespace: str, entry_id: str) -> dict | None:
-        _, pkey, _ = self._keys(namespace)
-        try:
-            raw = await self._connect().hget(pkey, entry_id)
-            return json.loads(raw) if raw else None
-        except Exception as exc:
-            logger.warning("semantic cache payload read failed", error=str(exc))
-            return None
+    async def nearest(
+        self, namespace: str, vector: list[float], k: int
+    ) -> list[Candidate]:
+        import numpy as np
+        from redis.commands.search.query import Query
 
-    async def add(self, namespace: str, entry: StoredEntry, max_entries: int) -> None:
-        vkey, pkey, zkey = self._keys(namespace)
-        try:
-            client = self._connect()
-            pipe = client.pipeline()
-            pipe.hset(vkey, entry.entry_id, entry.vector)
-            pipe.hset(pkey, entry.entry_id, json.dumps(entry.payload))
-            pipe.zadd(zkey, {entry.entry_id: entry.created_at})
-            await pipe.execute()
+        await self.ensure_index()
+        query = (
+            Query(f"(@ns:{{{_tag(namespace)}}})=>[KNN {k} @embedding $vec AS dist]")
+            .sort_by("dist")
+            .return_fields("dist", "created", "data")
+            .dialect(2)
+        )
+        result = await self._connect().ft(self.index_name).search(
+            query,
+            query_params={"vec": np.asarray(vector, dtype="float32").tobytes()},
+        )
+        candidates = []
+        for doc in result.docs:
+            # "data", not "payload": redis-py reserves that name on Document.
+            payload = getattr(doc, "data", None)
+            candidates.append(
+                Candidate(
+                    entry_id=doc.id.removeprefix(self._entry_prefix),
+                    # valkey-search reports cosine distance, 1 - similarity.
+                    similarity=1.0 - float(doc.dist),
+                    created_at=float(getattr(doc, "created", 0) or 0),
+                    payload=json.loads(payload) if payload else None,
+                )
+            )
+        return candidates
 
-            if max_entries > 0:
-                # Trim oldest-first. Done after the write so a full cache still
-                # accepts the new entry rather than rejecting it.
-                surplus = await client.zcard(zkey) - max_entries
-                if surplus > 0:
-                    stale = await client.zrange(zkey, 0, surplus - 1)
-                    if stale:
-                        pipe = client.pipeline()
-                        pipe.hdel(vkey, *stale)
-                        pipe.hdel(pkey, *stale)
-                        pipe.zrem(zkey, *stale)
-                        await pipe.execute()
-        except Exception as exc:
-            logger.warning("semantic cache write failed", error=str(exc))
+    async def add(
+        self, namespace: str, entry: StoredEntry, max_entries: int, ttl_seconds: float
+    ) -> None:
+        import numpy as np
 
-    async def incr(self, counters: dict[str, float]) -> None:
-        try:
-            client = self._connect()
-            pipe = client.pipeline()
-            for name, amount in counters.items():
-                pipe.hincrbyfloat(STATS_KEY, name, amount)
-            await pipe.execute()
-        except Exception as exc:
-            logger.warning("semantic cache counter update failed", error=str(exc))
+        await self.ensure_index()
+        client = self._connect()
+        key = self._entry_prefix + entry.entry_id
+        age_key = self._age_prefix + namespace
+        pipe = client.pipeline(transaction=True)
+        pipe.hset(
+            key,
+            mapping={
+                "ns": namespace,
+                "created": entry.created_at,
+                "embedding": np.asarray(entry.vector, dtype="float32").tobytes(),
+                "data": json.dumps(entry.payload),
+            },
+        )
+        pipe.zadd(age_key, {entry.entry_id: entry.created_at})
+        if ttl_seconds > 0:
+            pipe.expire(key, int(ttl_seconds))
+            pipe.expire(age_key, int(ttl_seconds))
+            # Expired members must not count towards the cap.
+            pipe.zremrangebyscore(age_key, "-inf", entry.created_at - ttl_seconds)
+        await pipe.execute()
 
-    async def counters(self) -> dict[str, float]:
-        try:
-            raw = await self._connect().hgetall(STATS_KEY)
-            return {k.decode(): float(v) for k, v in raw.items()}
-        except Exception as exc:
-            logger.warning("semantic cache counter read failed", error=str(exc))
-            return {}
+        if max_entries > 0:
+            surplus = await client.zcard(age_key) - max_entries
+            if surplus > 0:
+                stale = [
+                    m.decode() for m in await client.zrange(age_key, 0, surplus - 1)
+                ]
+                pipe = client.pipeline(transaction=True)
+                pipe.delete(*[self._entry_prefix + s for s in stale])
+                pipe.zrem(age_key, *stale)
+                await pipe.execute()
+
+    async def invalidate(self, entry_id: str) -> bool:
+        client = self._connect()
+        key = self._entry_prefix + entry_id
+        namespace = await client.hget(key, "ns")
+        if namespace is None:
+            return False
+        pipe = client.pipeline(transaction=True)
+        pipe.delete(key)
+        pipe.zrem(self._age_prefix + namespace.decode(), entry_id)
+        await pipe.execute()
+        return True
+
+    async def clear_namespace(self, namespace: str) -> int:
+        client = self._connect()
+        age_key = self._age_prefix + namespace
+        members = [m.decode() for m in await client.zrange(age_key, 0, -1)]
+        if not members:
+            await client.delete(age_key)
+            return 0
+        removed = await client.delete(*[self._entry_prefix + m for m in members])
+        await client.delete(age_key)
+        return int(removed)
 
     async def clear(self) -> int:
-        try:
-            client = self._connect()
-            removed = 0
-            async for key in client.scan_iter(match=f"{PREFIX}:v:*"):
-                removed += await client.hlen(key)
-            async for key in client.scan_iter(match=f"{PREFIX}:*"):
-                if key.decode() != STATS_KEY:
-                    await client.delete(key)
-            return removed
-        except Exception as exc:
-            logger.warning("semantic cache clear failed", error=str(exc))
-            return 0
+        """Every cache entry in every index; counters are kept."""
+        client = self._connect()
+        removed = 0
+        async for key in client.scan_iter(match=f"{PREFIX}:*"):
+            name = key.decode()
+            if ":e:" in name:
+                removed += await client.delete(key)
+            elif ":z:" in name:
+                await client.delete(key)
+        return removed
+
+    async def incr(self, counters: dict[str, float]) -> None:
+        pipe = self._connect().pipeline()
+        for name, amount in counters.items():
+            pipe.hincrbyfloat(STATS_KEY, name, amount)
+        await pipe.execute()
+
+    async def counters(self) -> dict[str, float]:
+        raw = await self._connect().hgetall(STATS_KEY)
+        return {k.decode(): float(v) for k, v in raw.items()}
+
+    async def ping(self) -> bool:
+        return bool(await self._connect().ping())
+
+
+def _tag(value: str) -> str:
+    # TAG query syntax treats punctuation as operators.
+    return re.sub(r"([^A-Za-z0-9_])", r"\\\1", value)
 
 
 def now() -> float:

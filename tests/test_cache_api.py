@@ -97,3 +97,67 @@ class TestClear:
 
         assert response.status_code == 200
         assert response.json() == {"enabled": False, "removed": 0}
+
+
+class TestInvalidateOne:
+    async def test_removes_the_named_entry(self, client, cache):
+        await cache.remember("ns", "q", "answer", [], 10, None, "local")
+        entry_id = (await cache.lookup("ns", "q")).entry_id
+
+        response = await client.delete(f"/query/cache/{entry_id}")
+
+        assert response.json() == {"enabled": True, "removed": True}
+        assert await cache.lookup("ns", "q") is None
+
+    async def test_an_unknown_id_is_404(self, client, cache):
+        response = await client.delete("/query/cache/nope")
+
+        assert response.status_code == 404
+
+    async def test_an_unreachable_cache_is_503(self, client, cache):
+        async def down(entry_id):
+            raise ConnectionError("valkey down")
+
+        cache.store.invalidate = down
+
+        response = await client.delete("/query/cache/x")
+
+        assert response.status_code == 503
+
+
+class TestQueryFailure:
+    async def test_an_unavailable_model_is_503_not_an_answer(self, client, monkeypatch):
+        from app.dependencies import get_qa_service
+        from app.services.llm.base import LLMUnavailable
+
+        class Service:
+            async def answer_question(self, **kwargs):
+                raise LLMUnavailable("llama3.2:1b")
+
+        app = client._transport.app
+        app.dependency_overrides[get_qa_service] = lambda: Service()
+
+        response = await client.post("/query", json={"question": "when is rent due"})
+
+        assert response.status_code == 503
+        assert "llama3.2:1b" in response.json()["detail"]
+        assert "sources" not in response.json()
+
+
+class TestMetrics:
+    async def test_cache_metrics_are_exposed(self, client, cache):
+        await cache.remember("ns", "q", "answer", [], 10, None, "local")
+        await cache.lookup("ns", "q")
+
+        body = (await client.get("/metrics/")).text
+
+        for name in (
+            "semantic_cache_hits_total",
+            "semantic_cache_misses_total",
+            "semantic_cache_errors_total",
+            "semantic_cache_lookup_duration_seconds",
+            "semantic_cache_embedding_duration_seconds",
+            "semantic_cache_write_duration_seconds",
+            "semantic_cache_hit_ratio",
+        ):
+            assert name in body

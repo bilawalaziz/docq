@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -83,6 +85,10 @@ class Settings(BaseSettings):
     semantic_cache_threshold: float = 0.95
     semantic_cache_ttl_seconds: int = 3600
     semantic_cache_max_entries: int = 200
+    # Empty means MYREDIS_URL on db 1.
+    semantic_cache_url: str = ""
+    # Model and dimension are appended.
+    semantic_cache_index_name: str = "semantic_cache_idx"
     ## authentication
     # Off by default so local mode and the MCP client work without a token.
     auth_enabled: bool = False
@@ -102,7 +108,7 @@ class Settings(BaseSettings):
 
     ## prompt
     prompt_source: str = "file"
-    prompts_dir: str = "/app/prompts"
+    prompts_dir: str = str(Path(__file__).parent / "prompts")
     prompt_label: str = "qa-default"
     prompt_cache_ttl: int = 60
 

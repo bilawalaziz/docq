@@ -6,11 +6,16 @@ from app.db.sync_session import SyncSessionLocal
 from app.services.embeddings import embed_texts
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from pypdf import PdfReader
 from app.core.logging import get_logger
 from app.config import settings
+from app.services.corpus import bump_version
+from app.services.progress import ProgressReporter
 from langfuse import observe
 
 logger = get_logger(__name__)
+
+EMBED_BATCH_SIZE = 64
 
 
 def _index_in_chroma(doc, chunk_rows, embeddings) -> None:
@@ -47,6 +52,7 @@ def process_document_task(self, doc_id: str):
     runs in a Celery worker with synchronous database access
     """
     session = SyncSessionLocal()
+    progress = ProgressReporter(doc_id)
     try:
         doc = session.execute(
             select(Document).where(Document.id == doc_id)
@@ -63,15 +69,18 @@ def process_document_task(self, doc_id: str):
         if not filepath.exists():
             raise FileNotFoundError(f"File not found: {filepath}")
 
-        # Load PDF
-        loader = PyPDFLoader(str(filepath))
-        pages = loader.load()
+        page_count = len(PdfReader(str(filepath)).pages)
+        progress.update("reading", 0, page_count)
+        pages = []
+        for page in PyPDFLoader(str(filepath)).lazy_load():
+            pages.append(page)
+            progress.update("reading", len(pages), page_count)
         full_text = "\n".join(p.page_content for p in pages)
 
         if not full_text.strip():
             raise ValueError("No text extracted from document")
 
-        # Chunk pdf text
+        progress.update("chunking", 0, 1)
         text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=1000,
             chunk_overlap=100,
@@ -79,10 +88,13 @@ def process_document_task(self, doc_id: str):
         )
         chunks = text_splitter.split_text(full_text)
 
-        # generate embeddings
-        embeddings = embed_texts(chunks)
+        embeddings = []
+        progress.update("embedding", 0, len(chunks))
+        for start in range(0, len(chunks), EMBED_BATCH_SIZE):
+            embeddings += embed_texts(chunks[start : start + EMBED_BATCH_SIZE])
+            progress.update("embedding", len(embeddings), len(chunks))
 
-        # save chunks with embeddings
+        progress.update("saving", 0, 1)
         chunk_rows = []
         for idx, (text, embedding) in enumerate(zip(chunks, embeddings)):
             chunk = DocumentChunk(
@@ -98,14 +110,21 @@ def process_document_task(self, doc_id: str):
 
         doc.status = "ready"
         session.commit()
+        bump_version()
+        stage_seconds = progress.finish()
 
         if settings.chroma_enabled:
             _index_in_chroma(doc, chunk_rows, embeddings)
         logger.info(
-            "document processed successfully", document_id=doc_id, chunks=len(chunks)
+            "document processed successfully",
+            document_id=doc_id,
+            pages=len(pages),
+            chunks=len(chunks),
+            stage_seconds=stage_seconds,
         )
 
     except Exception as e:
+        progress.finish()
         session.rollback()
         doc = session.get(Document, doc_id)
         if doc:

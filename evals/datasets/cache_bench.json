@@ -1,0 +1,25 @@
+{
+  "description": "Fixed questions for scripts/bench_semantic_cache.py. Each base question has one paraphrase that should reuse its answer; controls are near-topic questions that should not.",
+  "pairs": [
+    ["How do I choose between Amazon RDS and Amazon DynamoDB?", "Should I use RDS or DynamoDB for my database?"],
+    ["When should I use AWS Lambda instead of Amazon EC2?", "In which cases is Lambda a better fit than EC2?"],
+    ["What are the options for container orchestration on AWS?", "Which AWS services can orchestrate containers?"],
+    ["How do I pick a storage service for backups on AWS?", "Which AWS storage service should hold my backups?"],
+    ["What is the difference between Amazon SQS and Amazon SNS?", "How does SQS differ from SNS?"],
+    ["How do I decide between Amazon ECS and Amazon EKS?", "ECS or EKS: how do I choose?"],
+    ["Which AWS service should I use for data warehousing?", "What is the AWS choice for a data warehouse?"],
+    ["How do I choose an AWS region for my workload?", "What should decide which AWS region I deploy to?"],
+    ["What are the AWS options for machine learning?", "Which AWS services support machine learning?"],
+    ["How should I choose a messaging service on AWS?", "Which AWS messaging service fits my application?"],
+    ["What are the networking options for connecting on-premises to AWS?", "How can my data centre connect to AWS?"],
+    ["How do I select an identity and access management approach on AWS?", "What should I use for identity management on AWS?"]
+  ],
+  "controls": [
+    "How do I delete an Amazon RDS database?",
+    "What does AWS Lambda cost per million requests?",
+    "How do I tag resources in AWS?",
+    "What is the maximum size of an SQS message?",
+    "How do I enable MFA for the root user?",
+    "Can EKS run on AWS Outposts?"
+  ]
+}

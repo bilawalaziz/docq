@@ -8,10 +8,10 @@ from app.services.retrieval.base import ChunkResult
 from app.services.text_utils import clean_text
 from app.core.logging import get_logger
 
-from app.services.cache.semantic import SemanticCache, fingerprint, namespace_for
+from app.services.cache.semantic import SemanticCache, fingerprint
 from app.services.guardrails.base import Guard
 from app.services.guardrails.context_guards import fence
-from app.services.llm.base import LLMProvider
+from app.services.llm.base import LLMProvider, LLMUnavailable
 from app.services.llm.pricing import estimate_cost
 from app.services.qa.confidence import ConfidenceFilter
 from app.services.qa.prompt_manager import PromptManager, PromptNotFound
@@ -101,26 +101,26 @@ class QAService:
         # part of the cache key: editing the prompt has to invalidate answers
         # produced by the old one.
         template = self._get_template()
-        namespace = None
+        prepared = None
 
         if self.cache is not None:
-            namespace = namespace_for(
+            stage = time.time()
+            # One embedding serves both the lookup and, on a miss, the write.
+            prepared = await self.cache.prepare(
+                question=query,
                 model=self.llm_provider.model_name,
                 prompt_fingerprint=fingerprint(template.template),
                 top_k=top_k,
                 document_ids=document_ids,
             )
-            stage = time.time()
-            hit = await self.cache.lookup(namespace, query)
+            lookup = (
+                await self.cache.search(prepared.namespace, query, prepared.vector)
+                if prepared is not None
+                else None
+            )
             watch.record("cache_lookup", stage, time.time())
-            if hit is not None:
-                logger.info(
-                    "semantic cache hit",
-                    extra={
-                        "similarity": hit.similarity,
-                        "age_seconds": hit.age_seconds,
-                    },
-                )
+            if lookup is not None and lookup.hit is not None:
+                hit = lookup.hit
                 return {
                     "answer": hit.answer,
                     "sources": hit.sources,
@@ -135,7 +135,14 @@ class QAService:
                         cutoff,
                     ),
                 }
-            cache_state = {"status": "miss"}
+            cache_state = {
+                "status": lookup.status if lookup else "bypass",
+                # Nearest similarity on a miss, for threshold tuning.
+                "similarity": lookup.similarity if lookup else None,
+            }
+            if lookup is None or lookup.status == "bypass":
+                # Not safe to reuse or store this time; the request runs uncached.
+                prepared = None
 
         # Retrieve
         stage = time.time()
@@ -190,9 +197,10 @@ class QAService:
             prompt_text, query, context, langfuse_prompt
         )
         watch.record("generation", stage, time.time())
+        generated = bool(answer and answer.strip())
         answer = (
             answer.strip()
-            if answer
+            if generated
             else "My Lord, i could not answer, i looked into whole unviverse!"
         )
 
@@ -237,18 +245,17 @@ class QAService:
             watch, start, results, usage, guard_violations, cache_state, cutoff
         )
 
-        # Only a clean answer is worth remembering. A guard-blocked or errored
-        # response is not a cheaper version of a good one, and storing it would
-        # keep serving the failure for the rest of the TTL.
-        if self.cache is not None and namespace is not None:
+        # Only clean answers are stored; a failed LLM call raises before here.
+        if self.cache is not None and prepared is not None and generated:
             await self.cache.remember(
-                namespace=namespace,
+                namespace=prepared.namespace,
                 question=query,
                 answer=answer,
                 sources=sources,
                 tokens=stats["tokens"]["total"],
                 usd=stats["cost"]["usd"],
                 cost_basis=stats["cost"]["basis"],
+                vector=prepared.vector,
             )
 
         return {
@@ -445,15 +452,11 @@ class QAService:
                     )
                 return answer, usage
             except Exception as e:
-                logger.exception(f"failed llm call {e}")
-                error_resp = (
-                    f"My Lord, my llm failed to respond, plz try later!! check {e}"
-                )
+                logger.exception("failed llm call", model=self.llm_provider.model_name)
                 if gen_span:
-                    gen_span.update(output=error_resp, status_message="error")
-                # No usage: a failed call billed nothing, and reporting zero
-                # tokens is the truthful answer rather than a missing one.
-                return error_resp, {}
+                    gen_span.update(output=str(e), status_message="error")
+                # An error string would be shown with sources and cached.
+                raise LLMUnavailable(self.llm_provider.model_name) from e
             finally:
                 if gen_span:
                     gen_span.end()

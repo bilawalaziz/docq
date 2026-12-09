@@ -13,6 +13,7 @@ from app.api.system import router as system_router
 from app.db.session import engine
 from app.db.base import Base
 from langfuse import get_client
+from prometheus_client import make_asgi_app
 
 logger = get_logger(__name__)
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="")
@@ -51,6 +52,8 @@ def create_app() -> FastAPI:
     app.include_router(search_router)
     app.include_router(prompt_router)
     app.include_router(system_router)
+    # No request content, so it stays outside auth.
+    app.mount("/metrics", make_asgi_app())
 
     return app
 

@@ -5,6 +5,7 @@ from app.db.models import Document
 from app.db.session import AsyncSessionLocal
 from app.dependencies import require_auth
 from app.services.document import upload_document, get_doc_status
+from app.services.progress import read_progress
 
 router = APIRouter(
     prefix="/documents", tags=["documents"], dependencies=[Depends(require_auth)]
@@ -48,4 +49,10 @@ async def get_status(document_id: str):
     doc = await get_doc_status(document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    return {"id": str(doc.id), "status": doc.status, "error_message": doc.error_message}
+    in_flight = doc.status in ("uploaded", "processing")
+    return {
+        "id": str(doc.id),
+        "status": doc.status,
+        "error_message": doc.error_message,
+        "progress": await read_progress(str(doc.id)) if in_flight else None,
+    }

@@ -8,6 +8,7 @@ from app.api.schemas.query import (
     QueryResponse,
     TraceCostResponse,
 )
+from app.services.llm.base import LLMUnavailable
 from app.services.qa import QAService
 from app.core.logging import get_logger
 from app.dependencies import get_qa_service, get_semantic_cache, require_auth
@@ -63,6 +64,22 @@ async def cache_clear():
     if cache is None:
         return {"enabled": False, "removed": 0}
     return {"enabled": True, "removed": await cache.clear()}
+
+
+@router.delete("/cache/{entry_id}", response_model=dict)
+async def cache_invalidate(entry_id: str):
+    """Drop one cached answer; a hit's stats carry its id."""
+    cache = get_semantic_cache()
+    if cache is None:
+        return {"enabled": False, "removed": False}
+    try:
+        removed = await cache.invalidate(entry_id)
+    except Exception:
+        logger.warning("semantic cache invalidation failed", exc_info=True)
+        raise HTTPException(status_code=503, detail="The cache is unavailable.")
+    if not removed:
+        raise HTTPException(status_code=404, detail="No cached answer with that id.")
+    return {"enabled": True, "removed": True}
 
 
 @router.post("", response_model=QueryResponse)
@@ -132,6 +149,13 @@ async def query_documents(
 
                 return QueryResponse(**result)
 
+            except LLMUnavailable as e:
+                span.update(output={"error": str(e)}, level="ERROR", status_message="llm unavailable")
+                langfuse.flush()
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"{e} Try again later.",
+                )
             except Exception as e:
                 logger.exception("query failed")
                 span.update(

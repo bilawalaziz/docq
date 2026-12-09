@@ -18,7 +18,7 @@ Services are defined in [docker-compose.yml](docker-compose.yml):
 | `api` | FastAPI app: upload, query, prompt-admin endpoints | [app/main.py](app/main.py) |
 | `worker` | Celery worker: PDF parsing, chunking, embedding | [app/celery_app.py](app/celery_app.py), [app/services/processing.py](app/services/processing.py) |
 | `db` | Postgres + pgvector, stores documents/chunks/embeddings | [app/db/models.py](app/db/models.py) |
-| `redis` | Celery broker/result backend | — |
+| `valkey` | Celery broker/result backend, upload progress, Langfuse queues (db 0); semantic cache index (db 1). Network alias `redis`. `valkey-bundle` image for the search module; keep `noeviction` | [app/services/cache/store.py](app/services/cache/store.py) |
 | `ollama` | Local LLM inference | [app/services/llm/ollama.py](app/services/llm/ollama.py) |
 | `clickhouse`, `minio`, `langfuse-web`, `langfuse-worker` | Self-hosted Langfuse (tracing + prompt versioning) | [app/core/observability.py](app/core/observability.py) |
 | `streamlit` | Chat UI + prompt admin panel + top-k slider | [frontend/app.py](frontend/app.py) |
@@ -42,7 +42,9 @@ chunk + embed → pgvector.
   - `.env.dev`, `.env.local` — local overrides for running outside Docker; not read by compose.
   - `.env.example` — template/reference only, never contains real secrets.
 - Run stack: `docker compose up` (add `-d` to detach). Bring up only infra for local dev:
-  `docker compose up -d db redis ollama`.
+  `docker compose up -d db valkey ollama`.
+- Valkey integration tests (`tests/test_valkey_integration.py`, `tests/test_rag_cache_integration.py`)
+  skip unless `VALKEY_TEST_URL` points at a `valkey-bundle` instance; CI provides one.
 - Tests: `pytest` (currently just [tests/test_health.py](tests/test_health.py) — thin coverage,
   don't assume behavior is tested elsewhere unless you check).
 - Lint: `ruff check .`
@@ -73,6 +75,12 @@ uppercased field names.
 | `LANGFUSE_*` | — | Tracing + prompt versioning |
 | `GUARDRAILS_ENABLED` | `true` | Turns all three guards off together: input, retrieved context, output |
 | `MAX_QUERY_CHARS` | `2000` | Input guard length cap |
+| `MYREDIS_URL` | `redis://:mystrongpassword@redis:6379/0` | Celery, progress, library version (`docq:corpus_version`) |
+| `SEMANTIC_CACHE_ENABLED` | `false` | Semantic answer cache, see [docs/semantic-cache.md](docs/semantic-cache.md) |
+| `SEMANTIC_CACHE_THRESHOLD` | `0.95` | Minimum cosine similarity for a hit |
+| `SEMANTIC_CACHE_TTL_SECONDS` / `SEMANTIC_CACHE_MAX_ENTRIES` | `3600` / `200` | Per entry / per namespace; 0 disables |
+| `SEMANTIC_CACHE_URL` | `MYREDIS_URL` on db 1 | Valkey with the search module |
+| `SEMANTIC_CACHE_INDEX_NAME` | `semantic_cache_idx` | Embedding model and dimension are appended |
 | `LLM_INPUT_PRICE_PER_MTOK` / `LLM_OUTPUT_PRICE_PER_MTOK` | `0` / `0` | Per **million** tokens. Only used for hosted providers; left at 0 a hosted model reports cost as unknown rather than as zero. |
 
 ## Evaluation
@@ -176,7 +184,7 @@ uv run ruff check .
 uv run pytest
 ```
 
-(`.venv/bin/python -m pytest` also works — ~430 tests, ~30s. Langfuse span-export errors in the
+(`.venv/bin/python -m pytest` also works — ~545 tests, ~45s. Langfuse span-export errors in the
 output are the local stack being down, not test failures.)
 
 **Diverge, never overwrite.** Any chance of mismatch → branch off and continue there. Never

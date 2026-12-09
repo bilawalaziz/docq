@@ -11,6 +11,7 @@ import streamlit as st
 # `frontend` package at runtime.
 import cost_poll
 import oidc_login
+import upload_progress
 
 API_BASE = os.getenv("API_URL", "http://localhost:8000")
 REQUEST_TIMEOUT = float(os.getenv("API_TIMEOUT", "300"))
@@ -28,6 +29,12 @@ def _pending_logins() -> oidc_login.PendingLogins:
     return oidc_login.PendingLogins()
 
 
+def _end_session(reason: str) -> None:
+    st.session_state.pop("tokens", None)
+    st.session_state.login_notice = reason
+    st.rerun()
+
+
 def _access_token() -> str | None:
     tokens = st.session_state.get("tokens")
     if not tokens:
@@ -36,8 +43,8 @@ def _access_token() -> str | None:
         try:
             tokens = oidc_login.refresh(OIDC, tokens.get("refresh_token", ""))
         except oidc_login.LoginError:
-            del st.session_state["tokens"]
-            return None
+            # The provider no longer knows this session, e.g. it was restarted.
+            _end_session("Your session has ended. Sign in again.")
         st.session_state.tokens = tokens
     return tokens["access_token"]
 
@@ -45,6 +52,9 @@ def _access_token() -> str | None:
 def _require_login() -> None:
     if OIDC is None or st.session_state.get("tokens"):
         return
+    notice = st.session_state.pop("login_notice", None)
+    if notice:
+        st.info(notice)
     params = st.query_params
     if "code" in params and "state" in params:
         code, state = params["code"], params["state"]
@@ -93,16 +103,29 @@ def _with_auth(kwargs: dict) -> dict:
     return kwargs
 
 
+def _checked(response: requests.Response) -> requests.Response:
+    # A token the API rejects, e.g. signed with keys the provider has since replaced.
+    if OIDC and response.status_code == 401:
+        _end_session("Your session is no longer valid. Sign in again.")
+    return response
+
+
 def api_get(path: str, **kwargs):
-    return requests.get(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    return _checked(
+        requests.get(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    )
 
 
 def api_post(path: str, **kwargs):
-    return requests.post(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    return _checked(
+        requests.post(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    )
 
 
 def api_delete(path: str, **kwargs):
-    return requests.delete(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    return _checked(
+        requests.delete(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    )
 
 
 def fetch_cache_summary() -> dict:
@@ -456,23 +479,26 @@ with st.sidebar:
                 if response.status_code == 202:
                     doc_id = response.json()["id"]
                     progress = st.empty()
-                    with st.spinner("Processing document..."):
-                        while True:
-                            status = api_get(f"/documents/{doc_id}/status").json()
-                            state = status.get("status")
-                            if state == "ready":
-                                progress.success("Processing complete")
-                                break
-                            if state == "error":
-                                progress.error(
-                                    status.get("error_message", "Processing failed")
-                                )
-                                break
-                            if state not in ("uploaded", "processing"):
-                                progress.error(f"Unexpected status: {state}")
-                                break
-                            progress.info(f"Status: {state}")
-                            time.sleep(2)
+                    started = time.monotonic()
+                    while True:
+                        status = api_get(f"/documents/{doc_id}/status").json()
+                        state = status.get("status")
+                        if state == "ready":
+                            progress.success("Processing complete")
+                            break
+                        if state == "error":
+                            progress.error(
+                                status.get("error_message", "Processing failed")
+                            )
+                            break
+                        if state not in ("uploaded", "processing"):
+                            progress.error(f"Unexpected status: {state}")
+                            break
+                        percent, text = upload_progress.describe(
+                            status, time.monotonic() - started
+                        )
+                        progress.progress(percent, text=text)
+                        time.sleep(1)
                 elif response.status_code == 409:
                     st.info("This document has already been uploaded.")
                 else:

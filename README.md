@@ -248,27 +248,30 @@ stale data, it serves a confidently-worded answer to a question nobody asked,
 and the user has no way to tell. Four things hold that down:
 
 - **`SEMANTIC_CACHE_THRESHOLD`**, default `0.95`. On all-MiniLM-L6-v2 that is
-  near-paraphrase, not merely same-topic. Lowering it towards 0.85 starts
-  matching questions with genuinely different answers.
-- **Namespacing on everything that changes the answer** — the model, the prompt
-  text, `top_k` and the document filter. Editing a prompt invalidates answers
-  produced by the old one; a cached answer computed over one document set is
-  simply a different answer, however identical the question.
-- **`SEMANTIC_CACHE_TTL_SECONDS`**, default one hour, so an edited corpus stops
-  being answered from memory.
+  near-paraphrase: in a measured set of 12 paraphrase pairs none reached it, and
+  0.80 reused 9 of 12 with none of 6 near-topic controls (see
+  [docs/semantic-cache.md](docs/semantic-cache.md) for the curve and how to tune).
+- **Namespacing on everything that changes the answer** — the LLM, the prompt
+  text, `top_k`, the document filter, the embedding model and, for questions
+  over all documents, the library version, which every finished upload bumps.
+  Editing a prompt or uploading a document retires the affected answers at once.
+- **`SEMANTIC_CACHE_TTL_SECONDS`**, default one hour, per entry.
 - **The match is shown.** The UI names the question it reused and how similar it
   was, above the answer rather than buried in the stats.
 
-Only clean answers are stored. An abstention, a guard-blocked response and a
-failed generation are each returned without being cached — caching a refusal
-would keep refusing for the rest of the TTL, even after the missing document is
-uploaded.
+Only clean answers are stored. An abstention, a guard-blocked response and an
+empty generation are returned without being cached, and a failed generation is
+a 503 rather than an answer — caching a refusal would keep refusing for the rest
+of the TTL, even after the missing document is uploaded.
 
-Entries live in Redis so every worker shares one cache, capped at
-`SEMANTIC_CACHE_MAX_ENTRIES` (default 200) and evicted oldest-first. Vectors and
-answers sit in separate hashes: a lookup scores every candidate vector but reads
-at most one answer. Every store operation degrades to a miss on connection
-failure, because a cache that raises turns a latency optimisation into an outage.
+Entries live in Valkey (`valkey/valkey-bundle`, which replaced Redis for the
+whole stack) under a valkey-search HNSW index, so every worker shares one cache
+and a lookup is a single KNN query: 0.6 ms measured, and a hit answers in
+14.5 ms median against 3 s for the full pipeline. Entries are capped at
+`SEMANTIC_CACHE_MAX_ENTRIES` (default 200) per namespace, oldest first. Any
+cache failure is a logged, counted bypass to the normal pipeline, because a
+cache that raises turns a latency optimisation into an outage. Metrics are at
+`GET /metrics`.
 
 `GET /query/cache` reports the cumulative effect, also shown in the sidebar:
 
@@ -283,7 +286,8 @@ rate, so the figure stays honest when the model or its pricing changes
 mid-cache. Hits on a self-hosted model save tokens and latency but no money;
 those are counted separately rather than reported as a $0 saving. `DELETE
 /query/cache` drops the entries and keeps the counters, so the hit rate stays
-comparable across a corpus reload.
+comparable across a corpus reload; `DELETE /query/cache/{entry_id}` drops one
+wrong match, whose id a hit's stats carry.
 
 ## Pluggable backends
 
@@ -626,8 +630,8 @@ uv run ruff check .
 uv run pytest
 ```
 
-Running scripts from the host rather than inside a container needs
-`PROMPTS_DIR=app/prompts` and a `DB_URL` pointing at `localhost`.
+Running scripts from the host rather than inside a container needs a `DB_URL`
+pointing at `localhost`.
 
 ## Layout
 
