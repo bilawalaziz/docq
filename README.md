@@ -23,6 +23,27 @@ docker compose up -d
 
 Upload a PDF in the sidebar, wait for it to finish processing, then ask a question.
 
+## Screenshots
+
+An answer with its relevance, time, cost and the passages it came from:
+
+![An answer with relevance, timing, cost and sources](docs/images/answer.png)
+
+The same question again, answered from the semantic cache in 22 ms. The reused
+question and its similarity are shown above the answer; the request detail shows
+where the time went:
+
+![A cache hit with request detail expanded](docs/images/cache-hit.png)
+
+<details>
+<summary>Sign-in (Keycloak, with <code>AUTH_ENABLED=true</code>) and the document library</summary>
+
+![Keycloak sign-in page](docs/images/sign-in.png)
+
+![Document library tab](docs/images/library.png)
+
+</details>
+
 ## How a question is answered
 
 ```text
