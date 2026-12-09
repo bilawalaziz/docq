@@ -1,10 +1,3 @@
-"""The answer path end to end, with fakes for retrieval and the model.
-
-The context guard and the stats block are only meaningful in the assembled
-path: one screens text on its way into the prompt, the other reports what the
-stages actually did.
-"""
-
 import pytest
 from langchain_core.prompts import PromptTemplate
 
@@ -218,13 +211,14 @@ class TestStats:
         assert result["answer"] == "No relevant documents found."
         assert result["stats"]["retrieval"]["top_score"] is None
 
-    async def test_a_failed_generation_reports_no_tokens(self):
+    async def test_a_failed_generation_raises_instead_of_answering(self):
+        from app.services.llm.base import LLMUnavailable
+
         class BrokenLLM(FakeLLM):
             async def generate(self, prompt, **kwargs):
                 raise RuntimeError("model down")
 
         service = build_service([FakeChunk("a")], BrokenLLM())
 
-        stats = (await service.answer_question("q"))["stats"]
-
-        assert stats["tokens"]["total"] == 0
+        with pytest.raises(LLMUnavailable):
+            await service.answer_question("q")

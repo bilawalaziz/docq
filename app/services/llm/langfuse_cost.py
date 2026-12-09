@@ -1,24 +1,5 @@
-"""Billed cost for a request, read back from Langfuse.
-
-Langfuse computes cost server-side during ingestion: it matches a generation's
-model name against its model catalogue and writes `cost_details` onto the
-observation. That makes it the better number when it exists — it is the same
-figure the dashboards bill against, and it stays right when a vendor changes
-price without anyone editing this repo.
-
-The catch is *when* it exists. Cost is calculated after the SDK has flushed the
-trace and the server has processed it, so it is not available in the response
-that produced it. Blocking a chat request on that round trip would trade a
-visible latency hit for a number that is usually still null on first ask, which
-is why the local estimate in `pricing.py` stays the synchronous default and
-this is a follow-up lookup.
-
-Two things return None rather than zero: a trace the server has not costed yet,
-and a model Langfuse has no price for. A self-hosted Ollama model is the second
-case unless a custom model price has been defined in the Langfuse UI — which is
-the usual state, and the reason the local estimate is more informative for the
-default setup.
-"""
+# Langfuse costs a trace only after ingesting it, so this is a follow-up
+# lookup rather than part of the answer.
 
 from app.config import settings
 from app.core.logging import get_logger

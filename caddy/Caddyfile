@@ -1,0 +1,21 @@
+# Certificates come from Caddy's local CA, kept in the caddy_data volume.
+{
+	local_certs
+	skip_install_trust
+	auto_https disable_redirects
+}
+
+# Keycloak
+https://localhost:8443 {
+	reverse_proxy {$KEYCLOAK_UPSTREAM}
+}
+
+# docq API
+https://localhost:8444 {
+	reverse_proxy {$API_UPSTREAM}
+}
+
+# Streamlit
+https://localhost:8445 {
+	reverse_proxy {$STREAMLIT_UPSTREAM}
+}

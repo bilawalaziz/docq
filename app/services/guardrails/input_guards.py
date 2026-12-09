@@ -1,5 +1,3 @@
-"""Guards applied to a question before it reaches retrieval or the model."""
-
 import re
 
 from app.services.guardrails.base import Guard, GuardResult

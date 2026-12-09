@@ -1,11 +1,3 @@
-"""Cohere Rerank adapter.
-
-Unlike the local cross-encoders this sends query and chunk text to a hosted
-API, so it needs a key, costs money per call, and takes document text off the
-machine. That last point runs against this project's local-first premise, which
-is why network-backed rerankers are opt-in rather than part of a default run.
-"""
-
 import os
 
 from app.core.logging import get_logger

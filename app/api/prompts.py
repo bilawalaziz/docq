@@ -2,13 +2,15 @@ import uuid
 import yaml
 from fastapi import APIRouter, HTTPException, File, Request, UploadFile, Depends
 from fastapi.responses import JSONResponse
-from app.dependencies import get_prompt_service
+from app.dependencies import get_prompt_service, require_auth
 from app.services.qa.prompt_service import PromptService
 from app.core.logging import get_logger
 from langfuse import propagate_attributes
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/prompts", tags=["prompts"])
+router = APIRouter(
+    prefix="/prompts", tags=["prompts"], dependencies=[Depends(require_auth)]
+)
 
 
 @router.post("/cache/flush")

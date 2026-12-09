@@ -1,9 +1,3 @@
-"""Client for the ColBERT reranking sidecar.
-
-The model runs in a separate container because its library pins a
-sentence-transformers version incompatible with the one this application needs.
-"""
-
 import httpx
 
 from app.config import settings

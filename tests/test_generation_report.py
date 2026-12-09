@@ -1,5 +1,3 @@
-"""The answer-quality report, which now has two sections that appear conditionally."""
-
 import importlib.util
 import math
 from pathlib import Path

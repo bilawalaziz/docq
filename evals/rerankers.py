@@ -1,10 +1,3 @@
-"""Reranker registry.
-
-Every entry exposes rerank(query, chunks) -> list[ChunkResult], which the
-existing cross-encoder Reranker already satisfies. Construction is lazy so a
-missing optional dependency only breaks its own configuration.
-"""
-
 from dataclasses import dataclass
 from typing import Callable
 

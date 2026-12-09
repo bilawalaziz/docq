@@ -1,10 +1,3 @@
-"""Golden-dataset and run-result models.
-
-Schema v1 was a bare list of {question, ground_truth_answer, ground_truth_contexts}
-with no chunk identifiers, which makes IR metrics impossible. v2 adds
-relevant_chunk_ids plus provenance so runs can be compared over time.
-"""
-
 from datetime import datetime, timezone
 from typing import Any
 

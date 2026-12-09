@@ -23,6 +23,27 @@ docker compose up -d
 
 Upload a PDF in the sidebar, wait for it to finish processing, then ask a question.
 
+## Screenshots
+
+An answer with its relevance, time, cost and the passages it came from:
+
+![An answer with relevance, timing, cost and sources](docs/images/answer.png)
+
+The same question again, answered from the semantic cache in 22 ms. The reused
+question and its similarity are shown above the answer; the request detail shows
+where the time went:
+
+![A cache hit with request detail expanded](docs/images/cache-hit.png)
+
+<details>
+<summary>Sign-in (Keycloak, with <code>AUTH_ENABLED=true</code>) and the document library</summary>
+
+![Keycloak sign-in page](docs/images/sign-in.png)
+
+![Document library tab](docs/images/library.png)
+
+</details>
+
 ## How a question is answered
 
 ```text
@@ -248,27 +269,30 @@ stale data, it serves a confidently-worded answer to a question nobody asked,
 and the user has no way to tell. Four things hold that down:
 
 - **`SEMANTIC_CACHE_THRESHOLD`**, default `0.95`. On all-MiniLM-L6-v2 that is
-  near-paraphrase, not merely same-topic. Lowering it towards 0.85 starts
-  matching questions with genuinely different answers.
-- **Namespacing on everything that changes the answer** — the model, the prompt
-  text, `top_k` and the document filter. Editing a prompt invalidates answers
-  produced by the old one; a cached answer computed over one document set is
-  simply a different answer, however identical the question.
-- **`SEMANTIC_CACHE_TTL_SECONDS`**, default one hour, so an edited corpus stops
-  being answered from memory.
+  near-paraphrase: in a measured set of 12 paraphrase pairs none reached it, and
+  0.80 reused 9 of 12 with none of 6 near-topic controls (see
+  [docs/semantic-cache.md](docs/semantic-cache.md) for the curve and how to tune).
+- **Namespacing on everything that changes the answer** — the LLM, the prompt
+  text, `top_k`, the document filter, the embedding model and, for questions
+  over all documents, the library version, which every finished upload bumps.
+  Editing a prompt or uploading a document retires the affected answers at once.
+- **`SEMANTIC_CACHE_TTL_SECONDS`**, default one hour, per entry.
 - **The match is shown.** The UI names the question it reused and how similar it
   was, above the answer rather than buried in the stats.
 
-Only clean answers are stored. An abstention, a guard-blocked response and a
-failed generation are each returned without being cached — caching a refusal
-would keep refusing for the rest of the TTL, even after the missing document is
-uploaded.
+Only clean answers are stored. An abstention, a guard-blocked response and an
+empty generation are returned without being cached, and a failed generation is
+a 503 rather than an answer — caching a refusal would keep refusing for the rest
+of the TTL, even after the missing document is uploaded.
 
-Entries live in Redis so every worker shares one cache, capped at
-`SEMANTIC_CACHE_MAX_ENTRIES` (default 200) and evicted oldest-first. Vectors and
-answers sit in separate hashes: a lookup scores every candidate vector but reads
-at most one answer. Every store operation degrades to a miss on connection
-failure, because a cache that raises turns a latency optimisation into an outage.
+Entries live in Valkey (`valkey/valkey-bundle`, which replaced Redis for the
+whole stack) under a valkey-search HNSW index, so every worker shares one cache
+and a lookup is a single KNN query: 0.6 ms measured, and a hit answers in
+14.5 ms median against 3 s for the full pipeline. Entries are capped at
+`SEMANTIC_CACHE_MAX_ENTRIES` (default 200) per namespace, oldest first. Any
+cache failure is a logged, counted bypass to the normal pipeline, because a
+cache that raises turns a latency optimisation into an outage. Metrics are at
+`GET /metrics`.
 
 `GET /query/cache` reports the cumulative effect, also shown in the sidebar:
 
@@ -283,7 +307,8 @@ rate, so the figure stays honest when the model or its pricing changes
 mid-cache. Hits on a self-hosted model save tokens and latency but no money;
 those are counted separately rather than reported as a $0 saving. `DELETE
 /query/cache` drops the entries and keeps the counters, so the hit rate stays
-comparable across a corpus reload.
+comparable across a corpus reload; `DELETE /query/cache/{entry_id}` drops one
+wrong match, whose id a hit's stats carry.
 
 ## Pluggable backends
 
@@ -309,6 +334,110 @@ everything — runs unchanged in development; only the endpoint differs.
 the app needs `>=5.4.1` for its embedding model and cross-encoder. Rather than
 downgrade the core retrieval path, ColBERT runs as a sidecar with its own pinned
 dependencies and is called over HTTP.
+
+## Authentication
+
+Off by default. With `AUTH_ENABLED=true`, the document, query, search and prompt
+endpoints require an `Authorization: Bearer <token>` header carrying an **access
+token**; `/health` and `/config` stay open. A missing or rejected token gets a
+`401` with `WWW-Authenticate: Bearer`. With auth on, `/query` traces are filed in
+Langfuse under the token's `sub` rather than a client-supplied header.
+
+The API depends on a `TokenVerifier` port ([app/core/auth.py](app/core/auth.py))
+with two adapters, chosen by `AUTH_PROVIDER`. Both check the RS256 signature
+against the provider's published keys (fetched once and cached), the issuer and
+the expiry, and both refuse ID tokens:
+
+| `AUTH_PROVIDER` | Settings | Access token for this API means |
+|---|---|---|
+| `cognito` | `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | `token_use=access` and `client_id` is the app client (Cognito access tokens have no `aud`) |
+| `oidc` | `OIDC_ISSUER`, `OIDC_JWKS_URL`, `OIDC_AUDIENCE` (default `docq-api`) | `aud` contains `OIDC_AUDIENCE`; an ID token's `aud` is the UI's client, so it fails |
+
+### Logging in: authorization code + PKCE
+
+The Streamlit UI signs users in with the OAuth 2.0 authorization code flow and
+PKCE ([frontend/oidc_login.py](frontend/oidc_login.py)). It is a public client
+with no secret: it sends the S256 hash of a one-time verifier with the login
+redirect and the verifier itself with the code, so an intercepted code cannot be
+redeemed. The verifier is held server-side, keyed by `state`, single-use and
+expiring after ten minutes, because the redirect back opens a new Streamlit
+session. Access tokens are refreshed shortly before they expire. "Sign out" only
+clears the UI's tokens; the provider's own session stays open.
+
+Locally the provider is Keycloak, imported with a `docq` realm, a public
+`docq-frontend` client that requires PKCE, a `docq-api` audience mapper and a
+`demo` / `demo` user ([keycloak/docq-realm.json](keycloak/docq-realm.json), local
+development only):
+
+```bash
+docker compose --profile auth up -d keycloak     # admin console: http://localhost:8080
+```
+
+```bash
+# API (.env)
+AUTH_ENABLED=true
+AUTH_PROVIDER=oidc
+OIDC_ISSUER=http://localhost:8080/realms/docq
+OIDC_JWKS_URL=http://keycloak:8080/realms/docq/protocol/openid-connect/certs   # localhost:8080 outside compose
+
+# Streamlit (.env.frontend)
+AUTH_ENABLED=true
+OIDC_AUTHORIZE_URL=http://localhost:8080/realms/docq/protocol/openid-connect/auth
+OIDC_TOKEN_URL=http://keycloak:8080/realms/docq/protocol/openid-connect/token  # localhost:8080 outside compose
+OIDC_CLIENT_ID=docq-frontend
+OIDC_REDIRECT_URI=http://localhost:8501/
+```
+
+Keycloak issues tokens for the address the browser uses (`KC_HOSTNAME`), so the
+issuer is `localhost:8080` even when the containers fetch keys and tokens from
+`keycloak:8080`. Against Cognito the UI is unchanged: point the two URLs at the
+user pool's managed login (`https://<domain>.auth.<region>.amazoncognito.com/oauth2/authorize`
+and `/oauth2/token`) and use a public app client with the code grant. Social
+sign-in (Google and others) is then federated by Cognito, which still issues
+Cognito tokens, so neither the API nor the UI changes.
+
+### Local HTTPS (optional)
+
+The `caddy` service (`--profile tls`) puts HTTPS in front of Keycloak, the API and
+Streamlit, with certificates from Caddy's own local CA ([caddy/Caddyfile](caddy/Caddyfile)).
+The CA and its private key stay in the `caddy_data` volume; nothing is installed
+in the operating system's trust store. Clients are given the CA's public root
+certificate explicitly instead:
+
+| HTTPS address | Proxies to (default) |
+|---|---|
+| `https://localhost:8443` | Keycloak (`KEYCLOAK_UPSTREAM`, `keycloak:8080`) |
+| `https://localhost:8444` | API (`API_UPSTREAM`, `api:8000`) |
+| `https://localhost:8445` | Streamlit (`STREAMLIT_UPSTREAM`, `streamlit:8501`) |
+
+```bash
+KEYCLOAK_PUBLIC_URL=https://localhost:8443 docker compose --profile auth --profile tls up -d keycloak caddy
+docker compose --profile tls cp caddy:/data/caddy/pki/authorities/local/root.crt caddy/root.crt   # public root only; git-ignored
+```
+
+Then use `https://localhost:8443/realms/docq` in the issuer and login URLs,
+`https://localhost:8445/` as the redirect URI, and point the clients at the root:
+`OIDC_CA_FILE` for the API's key fetch and `LOCAL_CA_FILE` for the UI's calls to
+Keycloak and the API. Both apply to those calls only. Don't use `SSL_CERT_FILE`
+or `REQUESTS_CA_BUNDLE` for this: they replace a process's trusted roots, and the
+API then fails its first call to a public host (the embedding model's download
+check on startup). The local realm sends `Strict-Transport-Security: max-age=0`,
+so plain-HTTP apps on `localhost` are not pushed to HTTPS. Browsers will warn
+about the certificate, since its CA is not installed in the system store.
+
+**What has been verified.** Unit tests sign tokens with a locally generated RSA
+key. Against the local Keycloak, the real PKCE flow logs in, a reused code and a
+wrong verifier are refused, a login without a code challenge is refused, and
+docq's `OidcVerifier` accepts the access token and refuses the ID token with
+keys fetched over the compose network. The running API returns `401` without a
+token or with the ID token and `200` with the access token. In a browser, the
+Streamlit login signs the demo user in and out, its calls to protected endpoints
+succeed with the token, and a forged redirect is refused. Over local HTTPS
+through Caddy, the same login, verifier and API checks pass, with the CA given
+to each client explicitly; Streamlit is served through it, websocket included,
+but the browser sign-in has not been run there. The Cognito adapter has not been run
+against a live user pool. The MCP server's API client sends no token
+yet, so it only works with auth off.
 
 ## MCP server
 
@@ -522,8 +651,8 @@ uv run ruff check .
 uv run pytest
 ```
 
-Running scripts from the host rather than inside a container needs
-`PROMPTS_DIR=app/prompts` and a `DB_URL` pointing at `localhost`.
+Running scripts from the host rather than inside a container needs a `DB_URL`
+pointing at `localhost`.
 
 ## Layout
 

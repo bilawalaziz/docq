@@ -1,10 +1,3 @@
-"""Calibrating the confidence threshold.
-
-The sweep's job is to make the trade visible: tokens saved against recall
-given up. The tests that matter are the ones where a threshold looks good on
-the headline number and is actually a regression.
-"""
-
 import pytest
 
 from evals.cutoff import QueryObservation, recommend, render, sweep

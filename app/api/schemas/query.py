@@ -114,10 +114,16 @@ class ConfidenceStats(BaseModel):
 
 class CacheStats(BaseModel):
     status: str = Field(
-        "disabled", description="hit, miss, or disabled for this request."
+        "disabled",
+        description="hit, miss, bypass (cache could not be used safely, so the "
+        "request ran uncached), or disabled for this request.",
+    )
+    entry_id: Optional[str] = Field(
+        None, description="Cache entry reused on a hit; DELETE /query/cache/{id}."
     )
     similarity: Optional[float] = Field(
-        None, description="Cosine similarity to the cached question, on a hit."
+        None,
+        description="Similarity to the nearest cached question, on a hit or a miss.",
     )
     age_seconds: Optional[float] = None
     matched_question: Optional[str] = Field(

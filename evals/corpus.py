@@ -1,11 +1,5 @@
-"""Read-only access to the ingested corpus.
-
-Also handles duplicate content. The same PDF can be ingested more than once
-under different document ids, which breaks IR metrics in both directions:
-recall looks worse (only one of N identical copies is labeled relevant) and
-precision looks better (several top-k slots hold the same text). Grouping
-chunks by normalized text fixes both.
-"""
+# Chunks are grouped by normalised text, so a PDF ingested twice does not
+# skew IR metrics.
 
 import hashlib
 import re

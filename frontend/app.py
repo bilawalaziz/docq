@@ -1,3 +1,4 @@
+import html
 import os
 import time
 import uuid
@@ -9,11 +10,77 @@ import streamlit as st
 # of frontend/ to /app and runs `streamlit run app.py`, so there is no
 # `frontend` package at runtime.
 import cost_poll
+import oidc_login
+import upload_progress
 
 API_BASE = os.getenv("API_URL", "http://localhost:8000")
 REQUEST_TIMEOUT = float(os.getenv("API_TIMEOUT", "300"))
+# Passed per request, so other HTTPS calls keep the default roots.
+LOCAL_CA_FILE = os.getenv("LOCAL_CA_FILE") or None
+OIDC = oidc_login.OidcConfig.from_env(os.environ)
 
 st.set_page_config(page_title="DocQ – Document Q&A", layout="wide")
+
+
+# --- Login ---
+@st.cache_resource
+def _pending_logins() -> oidc_login.PendingLogins:
+    # Shared across sessions: the provider's redirect arrives in a new one.
+    return oidc_login.PendingLogins()
+
+
+def _end_session(reason: str) -> None:
+    st.session_state.pop("tokens", None)
+    st.session_state.login_notice = reason
+    st.rerun()
+
+
+def _access_token() -> str | None:
+    tokens = st.session_state.get("tokens")
+    if not tokens:
+        return None
+    if tokens["expires_at"] - 30 < time.time():
+        try:
+            tokens = oidc_login.refresh(OIDC, tokens.get("refresh_token", ""))
+        except oidc_login.LoginError:
+            # The provider no longer knows this session, e.g. it was restarted.
+            _end_session("Your session has ended. Sign in again.")
+        st.session_state.tokens = tokens
+    return tokens["access_token"]
+
+
+def _require_login() -> None:
+    if OIDC is None or st.session_state.get("tokens"):
+        return
+    notice = st.session_state.pop("login_notice", None)
+    if notice:
+        st.info(notice)
+    params = st.query_params
+    if "code" in params and "state" in params:
+        code, state = params["code"], params["state"]
+        st.query_params.clear()
+        verifier = _pending_logins().take(state)
+        if verifier is None:
+            st.error("That sign-in link has expired or was already used. Sign in again.")
+        else:
+            try:
+                st.session_state.tokens = oidc_login.exchange_code(OIDC, code, verifier)
+            except oidc_login.LoginError as exc:
+                st.error(f"Sign-in failed: {exc}")
+            else:
+                st.rerun()
+    elif "error" in params:
+        st.error(f"Sign-in failed: {params.get('error_description', params['error'])}")
+        st.query_params.clear()
+
+    state, challenge = _pending_logins().start()
+    url = oidc_login.authorization_url(OIDC, state, challenge)
+    st.title("📄 DocQ – Ask Your Documents")
+    st.markdown(f'<a href="{html.escape(url)}" target="_self">Sign in</a>', unsafe_allow_html=True)
+    st.stop()
+
+
+_require_login()
 
 
 # --- Session identity (carried through to Langfuse traces) ---
@@ -27,16 +94,38 @@ HEADERS = {
 }
 
 
+def _with_auth(kwargs: dict) -> dict:
+    token = _access_token() if OIDC else None
+    if token:
+        kwargs["headers"] = {"Authorization": f"Bearer {token}", **kwargs.get("headers", {})}
+    if LOCAL_CA_FILE:
+        kwargs.setdefault("verify", LOCAL_CA_FILE)
+    return kwargs
+
+
+def _checked(response: requests.Response) -> requests.Response:
+    # A token the API rejects, e.g. signed with keys the provider has since replaced.
+    if OIDC and response.status_code == 401:
+        _end_session("Your session is no longer valid. Sign in again.")
+    return response
+
+
 def api_get(path: str, **kwargs):
-    return requests.get(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
+    return _checked(
+        requests.get(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    )
 
 
 def api_post(path: str, **kwargs):
-    return requests.post(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
+    return _checked(
+        requests.post(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    )
 
 
 def api_delete(path: str, **kwargs):
-    return requests.delete(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **kwargs)
+    return _checked(
+        requests.delete(f"{API_BASE}{path}", timeout=REQUEST_TIMEOUT, **_with_auth(kwargs))
+    )
 
 
 def fetch_cache_summary() -> dict:
@@ -364,6 +453,14 @@ st.title("📄 DocQ – Ask Your Documents")
 
 # ---------------------------------------------------------------- sidebar ---
 with st.sidebar:
+    if OIDC is not None and st.session_state.get("tokens"):
+        who = oidc_login.unverified_claims(st.session_state.tokens.get("id_token", ""))
+        st.caption(f"Signed in as {who.get('email') or who.get('preferred_username') or 'unknown'}")
+        if st.button("Sign out"):
+            # Local only: the provider's session stays open.
+            del st.session_state["tokens"]
+            st.rerun()
+
     st.header("Upload a PDF")
     uploaded_file = st.file_uploader("Choose a PDF file", type=["pdf"])
 
@@ -382,23 +479,26 @@ with st.sidebar:
                 if response.status_code == 202:
                     doc_id = response.json()["id"]
                     progress = st.empty()
-                    with st.spinner("Processing document..."):
-                        while True:
-                            status = api_get(f"/documents/{doc_id}/status").json()
-                            state = status.get("status")
-                            if state == "ready":
-                                progress.success("Processing complete")
-                                break
-                            if state == "error":
-                                progress.error(
-                                    status.get("error_message", "Processing failed")
-                                )
-                                break
-                            if state not in ("uploaded", "processing"):
-                                progress.error(f"Unexpected status: {state}")
-                                break
-                            progress.info(f"Status: {state}")
-                            time.sleep(2)
+                    started = time.monotonic()
+                    while True:
+                        status = api_get(f"/documents/{doc_id}/status").json()
+                        state = status.get("status")
+                        if state == "ready":
+                            progress.success("Processing complete")
+                            break
+                        if state == "error":
+                            progress.error(
+                                status.get("error_message", "Processing failed")
+                            )
+                            break
+                        if state not in ("uploaded", "processing"):
+                            progress.error(f"Unexpected status: {state}")
+                            break
+                        percent, text = upload_progress.describe(
+                            status, time.monotonic() - started
+                        )
+                        progress.progress(percent, text=text)
+                        time.sleep(1)
                 elif response.status_code == 409:
                     st.info("This document has already been uploaded.")
                 else:

@@ -1,14 +1,4 @@
-"""Information-retrieval metrics.
-
-Pure functions over ranked id lists. Deliberately stdlib-only and free of any
-app, database or pydantic import so the whole module stays fast and importable
-from CI without pulling model weights.
-
-Conventions:
-  - A ranking is a best-first sequence of ids, already deduplicated.
-  - An undefined metric returns NaN (not 0.0), and `mean_metrics` skips NaN.
-    Reporting 0.0 for "no ground truth" would silently drag averages down.
-"""
+# Stdlib only, so it imports fast in CI. An undefined metric is NaN, not 0.0.
 
 import math
 import random

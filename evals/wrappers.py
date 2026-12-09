@@ -1,9 +1,5 @@
-"""Retriever decorators used to compose evaluation configurations.
-
-Reranking normally happens *inside* each retriever, driven by a process-global
-singleton. That makes it impossible to compare rerankers in one process, so the
-harness switches the built-in off and applies rerankers explicitly instead.
-"""
+# Retrievers' built-in reranking is switched off and applied here instead, so
+# rerankers can be compared in one process.
 
 import asyncio
 

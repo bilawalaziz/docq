@@ -1,8 +1,18 @@
+import re
+
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langfuse import get_client
 
 from app.config import settings
+from app.core.auth import (
+    CognitoVerifier,
+    InvalidTokenError,
+    OidcVerifier,
+    TokenVerifier,
+)
 from app.services.cache.semantic import SemanticCache
-from app.services.cache.store import RedisCacheStore
+from app.services.cache.store import ValkeySearchCacheStore
 from app.services.llm.base import LLMProvider
 from app.services.llm.ollama import OllamaProvider
 from app.services.guardrails import (
@@ -88,7 +98,7 @@ _semantic_cache: SemanticCache | None = None
 def get_semantic_cache() -> SemanticCache | None:
     """The shared answer cache, or None when it is switched off.
 
-    Redis-backed so every API worker sees the same entries; a process-local
+    Valkey-backed so every API worker sees the same entries; a process-local
     cache behind several workers would hit roughly one time in N and make the
     hit rate a function of the deployment rather than of the traffic.
     """
@@ -98,16 +108,42 @@ def get_semantic_cache() -> SemanticCache | None:
     if _semantic_cache is None:
         # Imported lazily: this pulls in the sentence-transformer, and the
         # module is imported by processes that never answer a question.
-        from app.services.embeddings import embed_texts
+        from app.services.corpus import current_version
+        from app.services.embeddings import (
+            EMBEDDING_MODEL_NAME,
+            embed_texts,
+            embedding_dimension,
+        )
 
+        dim = embedding_dimension()
         _semantic_cache = SemanticCache(
-            store=RedisCacheStore(settings.myredis_url),
+            store=ValkeySearchCacheStore(
+                url=semantic_cache_url(),
+                index_name=cache_index_name(
+                    settings.semantic_cache_index_name, EMBEDDING_MODEL_NAME, dim
+                ),
+                dim=dim,
+            ),
             embed=lambda text: embed_texts([text])[0],
             threshold=settings.semantic_cache_threshold,
             ttl_seconds=settings.semantic_cache_ttl_seconds,
             max_entries=settings.semantic_cache_max_entries,
+            embedding_model=EMBEDDING_MODEL_NAME,
+            corpus_version=current_version,
         )
     return _semantic_cache
+
+
+def semantic_cache_url() -> str:
+    if settings.semantic_cache_url:
+        return settings.semantic_cache_url
+    base, _, db = settings.myredis_url.rpartition("/")
+    return f"{base}/1" if db.isdigit() else f"{settings.myredis_url.rstrip('/')}/1"
+
+
+def cache_index_name(base: str, model: str, dim: int) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", model.lower()).strip("-")
+    return f"{base}_{slug}_{dim}"
 
 
 _qa_service: QAService | None = None
@@ -152,3 +188,58 @@ def get_prompt_service() -> PromptService:
             retriever=get_retriever(), prompt_manager=get_prompt_manager()
         )
     return _prompt_service
+
+
+_verifier: TokenVerifier | None = None
+
+
+def get_verifier() -> TokenVerifier | None:
+    global _verifier
+    if not settings.auth_enabled:
+        return None
+    if _verifier is None:
+        provider = settings.auth_provider.lower()
+        if provider == "cognito":
+            _verifier = CognitoVerifier(
+                region=settings.cognito_region,
+                user_pool_id=settings.cognito_user_pool_id,
+                app_client_id=settings.cognito_app_client_id,
+            )
+        elif provider == "oidc":
+            _verifier = OidcVerifier(
+                issuer=settings.oidc_issuer,
+                jwks_url=settings.oidc_jwks_url,
+                audience=settings.oidc_audience,
+                ca_file=settings.oidc_ca_file or None,
+            )
+        else:
+            raise ValueError(f"Unsupported auth provider: {provider}")
+    return _verifier
+
+
+_bearer = HTTPBearer(auto_error=False)
+_UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
+
+
+def require_auth(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    verifier: TokenVerifier | None = Depends(get_verifier),
+) -> dict | None:
+    # Sync on purpose: a JWKS cache miss blocks, so FastAPI runs this in its
+    # threadpool rather than on the event loop.
+    if verifier is None:
+        return None
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers=_UNAUTHORIZED_HEADERS,
+        )
+    try:
+        return verifier.verify(credentials.credentials)
+    except InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers=_UNAUTHORIZED_HEADERS,
+        )

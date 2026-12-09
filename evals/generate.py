@@ -1,16 +1,3 @@
-"""Generate a golden question set from the ingested corpus using an LLM.
-
-Two things matter beyond "ask an LLM for questions":
-
-1. Chunk ids are recorded. Without them there is no ground truth to score
-   retrieval against, only free text.
-2. Questions are checked for lexical overlap with their source chunk. An LLM
-   shown a chunk tends to paraphrase its wording, which produces questions that
-   keyword search can answer trivially. Those questions make BM25 look strong
-   and leave a reranker nothing to improve, so the eval cannot distinguish
-   retrieval strategies. High-overlap questions are regenerated, then dropped.
-"""
-
 import re
 from dataclasses import dataclass
 

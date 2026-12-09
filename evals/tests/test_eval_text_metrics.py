@@ -1,8 +1,4 @@
-"""Expected values here are worked out by hand, not copied from the output.
-
-A metric test that asserts whatever the implementation returned would pass just
-as happily against an implementation that is subtly wrong.
-"""
+# Expected values are worked out by hand, not copied from the output.
 
 import math
 

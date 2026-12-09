@@ -1,9 +1,3 @@
-"""Waiting on Langfuse to cost a trace.
-
-The branching here decides whether the UI keeps asking, stops, or shows a
-number, so it is worth testing even though the surrounding page is not.
-"""
-
 from frontend.cost_poll import (
     NOT_PRICED,
     RESOLVED,

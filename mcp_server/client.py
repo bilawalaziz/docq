@@ -1,11 +1,5 @@
-"""HTTP client for the DocQ API.
-
-The MCP server is deliberately a separate process that speaks to DocQ over
-HTTP rather than importing ``app``. Importing the application would drag
-torch, sentence-transformers, chromadb and a database connection into a
-process that a desktop MCP client spawns on demand — a multi-second, multi-
-gigabyte start-up for something whose job is to forward a question.
-"""
+# Talks to DocQ over HTTP rather than importing app, which would load torch
+# and a database connection.
 
 from typing import Any
 

@@ -2,10 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.schemas.query import SearchRequest, SearchResponse
 from app.core.logging import get_logger
-from app.dependencies import get_qa_service
+from app.dependencies import get_qa_service, require_auth
 from app.services.qa import QAService
 
-router = APIRouter(prefix="/search", tags=["Q&A"])
+router = APIRouter(
+    prefix="/search", tags=["Q&A"], dependencies=[Depends(require_auth)]
+)
 logger = get_logger(__name__)
 
 

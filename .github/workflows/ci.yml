@@ -8,6 +8,16 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      valkey:
+        image: valkey/valkey-bundle:9.2.1-alpine@sha256:db8a51041a21e9856b92379e65de57f2832ae75600219c8dfe564501fa70a75f
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -22,3 +32,5 @@ jobs:
 
       - name: Test
         run: uv run pytest
+        env:
+          VALKEY_TEST_URL: redis://localhost:6379

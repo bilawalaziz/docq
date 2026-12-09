@@ -1,10 +1,3 @@
-"""State machine for waiting on Langfuse to cost a trace.
-
-Split out of app.py because it is the one piece of UI logic with real
-branching, and app.py cannot be imported without executing the whole Streamlit
-page. Kept free of any streamlit import so it can be tested directly.
-"""
-
 WAITING = "waiting"
 RESOLVED = "resolved"
 NOT_PRICED = "not_priced"

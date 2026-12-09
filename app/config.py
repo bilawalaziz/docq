@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -83,13 +85,30 @@ class Settings(BaseSettings):
     semantic_cache_threshold: float = 0.95
     semantic_cache_ttl_seconds: int = 3600
     semantic_cache_max_entries: int = 200
+    # Empty means MYREDIS_URL on db 1.
+    semantic_cache_url: str = ""
+    # Model and dimension are appended.
+    semantic_cache_index_name: str = "semantic_cache_idx"
+    ## authentication
+    # Off by default so local mode and the MCP client work without a token.
+    auth_enabled: bool = False
+    auth_provider: str = "cognito"  # "cognito" or "oidc" (e.g. a local Keycloak)
+    cognito_region: str = "eu-central-1"
+    cognito_user_pool_id: str = ""
+    cognito_app_client_id: str = ""
+    # Separate from the issuer: under compose the API fetches keys from keycloak:8080.
+    oidc_issuer: str = ""
+    oidc_jwks_url: str = ""
+    oidc_audience: str = "docq-api"
+    # CA for the key fetch only (local HTTPS); empty uses the system roots.
+    oidc_ca_file: str = ""
     ## guardrails
     guardrails_enabled: bool = True
     max_query_chars: int = 2000
 
     ## prompt
     prompt_source: str = "file"
-    prompts_dir: str = "/app/prompts"
+    prompts_dir: str = str(Path(__file__).parent / "prompts")
     prompt_label: str = "qa-default"
     prompt_cache_ttl: int = 60
 

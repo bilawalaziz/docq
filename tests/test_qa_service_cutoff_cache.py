@@ -1,10 +1,3 @@
-"""The cost levers in the assembled answer path.
-
-Both stages are only meaningful in place: the cutoff has to actually prevent a
-generation, and the cache has to actually skip retrieval. A unit test of either
-component in isolation would pass while the service still paid for both.
-"""
-
 import math
 
 import pytest
@@ -13,6 +6,7 @@ from langchain_core.prompts import PromptTemplate
 from app.services.cache.semantic import SemanticCache
 from app.services.cache.store import MemoryCacheStore
 from app.services.guardrails import build_input_guard, build_output_guard
+from app.services.llm.base import LLMUnavailable
 from app.services.qa.confidence import ConfidenceFilter
 from app.services.qa.qa_service import ABSTAIN_MESSAGE, QAService
 
@@ -309,3 +303,154 @@ class TestCacheInThePath:
         result = await service.answer_question("q")
 
         assert result["stats"]["cache"]["status"] == "disabled"
+
+    async def test_a_failed_generation_raises_and_is_never_cached(self):
+        cache = build_cache({"q": unit(1.0, 0.0, 0.0)})
+        service = build_service(llm=FailingLLM(), cache=cache)
+
+        with pytest.raises(LLMUnavailable):
+            await service.answer_question("q")
+
+        assert cache.store._entries == {}
+
+    async def test_an_empty_generation_is_never_cached(self):
+        cache = build_cache({"q": unit(1.0, 0.0, 0.0)})
+        service = build_service(llm=CountingLLM(answer="   "), cache=cache)
+
+        await service.answer_question("q")
+
+        assert cache.store._entries == {}
+
+    async def test_one_embedding_per_request(self):
+        embedder = CountingEmbedder({"q": unit(1.0, 0.0, 0.0)})
+        cache = SemanticCache(store=MemoryCacheStore(), embed=embedder)
+        service = build_service(cache=cache)
+
+        await service.answer_question("q")
+
+        assert embedder.calls == 1
+
+    async def test_a_hit_names_the_entry_so_it_can_be_invalidated(self):
+        cache = build_cache({"q": unit(1.0, 0.0, 0.0)})
+        llm = CountingLLM()
+        service = build_service(llm=llm, cache=cache)
+        await service.answer_question("q")
+        entry_id = (await service.answer_question("q"))["stats"]["cache"]["entry_id"]
+
+        assert await cache.invalidate(entry_id) is True
+        result = await service.answer_question("q")
+
+        assert result["stats"]["cache"]["status"] == "miss"
+        assert llm.calls == 2
+
+
+class TestLibraryVersion:
+    async def test_a_new_upload_retires_answers_over_all_documents(self):
+        version = Version()
+        llm = CountingLLM()
+        cache = build_cache({"q": unit(1.0, 0.0, 0.0)}, corpus_version=version)
+        service = build_service(llm=llm, cache=cache)
+        await service.answer_question("q")
+
+        version.value += 1
+        result = await service.answer_question("q")
+
+        assert result["stats"]["cache"]["status"] == "miss"
+        assert llm.calls == 2
+
+    async def test_a_filtered_question_survives_an_upload(self):
+        # The selected documents did not change, so neither did the answer.
+        version = Version()
+        llm = CountingLLM()
+        cache = build_cache({"q": unit(1.0, 0.0, 0.0)}, corpus_version=version)
+        service = build_service(llm=llm, cache=cache)
+        await service.answer_question("q", document_ids=["doc-a"])
+
+        version.value += 1
+        result = await service.answer_question("q", document_ids=["doc-a"])
+
+        assert result["stats"]["cache"]["status"] == "hit"
+
+    async def test_an_unreadable_version_bypasses_the_cache(self):
+        # A hit could predate the latest upload, so the cache is not trusted.
+        cache = build_cache({"q": unit(1.0, 0.0, 0.0)}, corpus_version=broken_version)
+        llm = CountingLLM()
+        service = build_service(llm=llm, cache=cache)
+
+        result = await service.answer_question("q")
+
+        assert result["answer"] == "An answer."
+        assert result["stats"]["cache"]["status"] == "bypass"
+        assert cache.store._entries == {}
+
+
+class TestFailOpen:
+    async def test_a_cache_that_cannot_search_still_answers(self):
+        cache = SemanticCache(store=BrokenStore(), embed=lambda t: unit(1.0, 0.0, 0.0))
+        llm = CountingLLM()
+        service = build_service(llm=llm, cache=cache)
+
+        result = await service.answer_question("q")
+
+        assert result["answer"] == "An answer."
+        assert result["stats"]["cache"]["status"] == "bypass"
+        assert llm.calls == 1
+
+    async def test_a_failed_cache_write_still_returns_the_answer(self):
+        store = MemoryCacheStore()
+
+        async def refuse(*args, **kwargs):
+            raise ConnectionError("valkey down")
+
+        store.add = refuse
+        cache = SemanticCache(store=store, embed=lambda t: unit(1.0, 0.0, 0.0))
+        service = build_service(cache=cache)
+
+        result = await service.answer_question("q")
+
+        assert result["answer"] == "An answer."
+        assert result["stats"]["cache"]["status"] == "miss"
+
+    async def test_an_embedding_failure_bypasses_the_cache(self):
+        def explode(text):
+            raise RuntimeError("model not loaded")
+
+        cache = SemanticCache(store=MemoryCacheStore(), embed=explode)
+        service = build_service(cache=cache)
+
+        result = await service.answer_question("q")
+
+        assert result["answer"] == "An answer."
+        assert result["stats"]["cache"]["status"] == "bypass"
+
+
+class FailingLLM(CountingLLM):
+    async def generate(self, prompt, **kwargs):
+        raise ConnectionError("Failed to connect to Ollama.")
+
+
+class CountingEmbedder:
+    def __init__(self, vectors):
+        self.vectors = vectors
+        self.calls = 0
+
+    def __call__(self, text):
+        self.calls += 1
+        return self.vectors.get(text, [1.0, 0.0, 0.0])
+
+
+class Version:
+    def __init__(self):
+        self.value = 0
+
+    async def __call__(self):
+        return self.value
+
+
+async def broken_version():
+    raise ConnectionError("valkey down")
+
+
+class BrokenStore(MemoryCacheStore):
+    async def nearest(self, namespace, vector, k):
+        raise ConnectionError("valkey down")

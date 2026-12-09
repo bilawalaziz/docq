@@ -1,13 +1,3 @@
-"""An MCP server over a private DocQ corpus.
-
-Four tools, and the split between two of them is the design decision worth
-noting: ``search_documents`` returns retrieved chunks and ``ask_documents``
-returns a generated answer. An MCP client is itself a model, so making it ask
-DocQ's LLM for prose and then reasoning over that prose costs a generation and
-throws away the evidence. Retrieval-only is the better default; the answer tool
-is there for when the caller wants DocQ's own prompt and citations.
-"""
-
 import os
 
 from mcp.server.fastmcp import FastMCP

@@ -1,10 +1,3 @@
-"""The stage that decides what the model is allowed to be paid to read.
-
-The cases that matter here are the ones where dropping is wrong: an unknown
-score, a uniformly weak result set, and a caller that never configured a
-threshold at all.
-"""
-
 import pytest
 
 from app.services.qa.confidence import ConfidenceFilter

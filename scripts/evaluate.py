@@ -1,12 +1,5 @@
 """Answer-quality evaluation over the golden set.
 
-Runs each question through the full QA path, then scores the answers with
-Ragas and pushes the results to Langfuse.
-
-Retrieval quality is measured separately and should be checked first
-(`python -m evals.cli run`): a low faithfulness score caused by missing
-context is a retrieval problem, not a generation one.
-
     python scripts/evaluate.py --limit 10
     python scripts/evaluate.py --backend openai
 """

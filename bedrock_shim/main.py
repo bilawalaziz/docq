@@ -1,8 +1,5 @@
-"""Bedrock Runtime Converse API emulator backed by a local Ollama server.
-
-Lets DocQ exercise the real boto3 bedrock-runtime code path in development:
-point BEDROCK_ENDPOINT_URL at this service instead of AWS.
-"""
+# Bedrock Runtime Converse API backed by local Ollama, for BEDROCK_ENDPOINT_URL
+# in development.
 
 import os
 import time

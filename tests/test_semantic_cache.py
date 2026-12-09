@@ -1,11 +1,3 @@
-"""Answer reuse by meaning.
-
-The dangerous failure is not a miss, it is a hit on a question that only looks
-like the cached one, because the user is handed a fluent answer to something
-they did not ask. Most of these tests are about the conditions under which a
-hit must *not* happen.
-"""
-
 import math
 
 import pytest
@@ -270,14 +262,46 @@ class TestRobustness:
 
         assert await cache.lookup("ns", "q") is None
 
-    async def test_a_vector_without_its_payload_is_a_miss(self):
+    async def test_an_entry_without_its_payload_is_a_miss(self):
         cache, store = build({"q": unit(1.0, 0.0, 0.0)})
         await remember(cache, "q")
         for entry in store._entries["ns"].values():
             entry.payload = None
-        store.payload = lambda ns, eid: _none()
 
         assert await cache.lookup("ns", "q") is None
+
+    async def test_a_store_that_cannot_search_is_a_bypass_not_an_error(self):
+        cache, store = build({"q": unit(1.0, 0.0, 0.0)})
+
+        async def down(*args):
+            raise ConnectionError("valkey down")
+
+        store.nearest = down
+
+        result = await cache.search("ns", "q")
+
+        assert result.status == "bypass"
+        assert result.hit is None
+
+    async def test_unreachable_counters_report_zero_rather_than_raise(self):
+        cache, store = build({})
+
+        async def down():
+            raise ConnectionError("valkey down")
+
+        store.counters = down
+
+        assert (await cache.summary())["hits"] == 0
+
+    async def test_health_check_reports_an_unreachable_store(self):
+        cache, store = build({})
+
+        async def down():
+            raise ConnectionError("valkey down")
+
+        store.ping = down
+
+        assert await cache.health_check() is False
 
     async def test_clear_removes_entries_but_keeps_counters(self):
         cache, _ = build({"q": unit(1.0, 0.0, 0.0)})
@@ -291,5 +315,44 @@ class TestRobustness:
         assert (await cache.summary())["hits"] == 1
 
 
-async def _none():
-    return None
+class TestInvalidation:
+    async def test_one_entry_can_be_removed(self):
+        cache, _ = build({"q": unit(1.0, 0.0, 0.0)})
+        await remember(cache, "q")
+        hit = await cache.lookup("ns", "q")
+
+        assert await cache.invalidate(hit.entry_id) is True
+        assert await cache.lookup("ns", "q") is None
+        assert await cache.invalidate(hit.entry_id) is False
+
+    async def test_a_namespace_can_be_cleared_alone(self):
+        cache, _ = build({"q": unit(1.0, 0.0, 0.0)})
+        await remember(cache, "q")
+        await cache.remember("other", "q", "kept", [], 0, None, "local")
+
+        assert await cache.clear_namespace("ns") == 1
+        assert await cache.lookup("ns", "q") is None
+        assert (await cache.lookup("other", "q")).answer == "kept"
+
+
+class TestNamespaceScope:
+    def test_the_library_version_changes_an_unfiltered_namespace(self):
+        assert namespace_for("m", "p", 5, None, corpus_version=1) != namespace_for(
+            "m", "p", 5, None, corpus_version=2
+        )
+
+    def test_the_library_version_does_not_change_a_filtered_namespace(self):
+        # Uploaded documents never change, so a filtered answer stays valid.
+        assert namespace_for("m", "p", 5, ["d"], corpus_version=1) == namespace_for(
+            "m", "p", 5, ["d"], corpus_version=2
+        )
+
+    def test_the_embedding_model_changes_the_namespace(self):
+        assert namespace_for("m", "p", 5, None, embedding_model="a") != namespace_for(
+            "m", "p", 5, None, embedding_model="b"
+        )
+
+    def test_a_scope_keeps_tenants_apart(self):
+        assert namespace_for("m", "p", 5, None, scope="tenant-a") != namespace_for(
+            "m", "p", 5, None, scope="tenant-b"
+        )

@@ -1,10 +1,3 @@
-"""Tracking is exercised against a real MLflow sqlite store in a tmpdir.
-
-Mocking the client would assert that we call the functions we wrote down, not
-that MLflow accepts what we send it — and what MLflow rejects (metric names
-containing '@') is exactly the failure mode worth a test.
-"""
-
 import json
 
 import pytest
